@@ -5,607 +5,1039 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MeanTime</title>
     <style>
+      /*
+       * Popup styling follows the reference design (ui/frontend Extension
+       * page): dark #141418 surface, hairline borders, mono eyebrows, emerald
+       * accent. No remote fonts — MV3 CSP blocks them; the stacks keep the
+       * same families first so installed fonts still match the web app.
+       */
       :root {
-        color-scheme: light dark;
-        --bg: #ffffff;
-        --text: #111827;
-        --sub: #6b7280;
-        --border: rgba(127, 127, 127, 0.25);
-        --field-bg: #f9fafb;
-        --field-color: #111827;
-        --field-border: rgba(127, 127, 127, 0.35);
-        --accent: #2e9e5b;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #202123;
-          --text: #ececf1;
-          --sub: #9ca3af;
-          --border: rgba(255, 255, 255, 0.16);
-          --field-bg: #28292c;
-          --field-color: #ececf1;
-          --field-border: rgba(255, 255, 255, 0.25);
-        }
+        color-scheme: dark;
+        --bg: #141418;
+        --text: #c2c2cc;
+        --strong: #f0f0f4;
+        --sub: #6c6c79;
+        --line: #ffffff0a;
+        --field-bg: #121714;
+        --field-color: #c8d8ce;
+        --field-border: #ffffff14;
+        --accent: #10b981;
+        --accent-soft: #317951;
+        --accent-ink: #a4dcbe;
+        --emerald-bright: #d5f7e9;
+        --amber: #fbbf24;
+        --red: #f87171;
+        --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+          monospace;
       }
 
-      * { box-sizing: border-box; }
+      * {
+        box-sizing: border-box;
+      }
       body {
         width: 340px;
         margin: 0;
-        padding: 14px 16px;
-        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-        font-size: 13px;
-        background: var(--bg);
-        color: var(--text);
-      }
-
-      /* 1. BRAND HEADER */
-      .brand-header {
-        margin-bottom: 12px;
-      }
-      .brand-row {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-      }
-      .brand-logo {
-        width: 28px;
-        height: 28px;
-        border-radius: 7px;
-        background: #111827;
-        color: #ffffff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: 700;
-        font-size: 15px;
-        flex: none;
-      }
-      @media (prefers-color-scheme: dark) {
-        .brand-logo {
-          background: #343541;
-          color: #ffffff;
-          border: 1px solid rgba(255, 255, 255, 0.2);
-        }
-      }
-      h1 {
-        font-size: 15px;
-        font-weight: 700;
-        margin: 0;
-        line-height: 1.2;
-      }
-      .sub {
-        font-size: 11px;
-        color: var(--sub);
-        margin: 2px 0 0;
-        line-height: 1.35;
-      }
-      .account {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 6px 0 10px;
-        border-bottom: 1px solid var(--border);
-        margin-bottom: 12px;
+        padding: 0;
+        font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
         font-size: 12px;
+        background: #0d0d10;
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
       }
-      .account-email {
-        font-weight: 600;
-        max-width: 210px;
+      [hidden] {
+        display: none !important;
+      }
+      .mono {
+        font-family: var(--mono);
+      }
+      .eyebrow {
+        font-family: var(--mono);
+        font-size: 8px;
+        letter-spacing: 0.08em;
+        color: #70707d;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      svg {
+        flex-shrink: 0;
+      }
+
+      /* 1. POPUP SHELL + HEADER */
+      .extension-popup {
+        background: var(--bg);
+        border: 1px solid #ffffff1d;
+        border-radius: 7px;
+        margin: 8px;
         overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
       }
-
-      /* 2. QUICK CONTROLS */
-      fieldset {
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        margin: 0 0 10px;
-        padding: 8px 12px 10px;
-      }
-      legend {
-        font-size: 11px;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: .05em;
-        color: var(--sub);
-        padding: 0 4px;
-      }
-
-      /* Select & option styling - prevents white-on-white text */
-      select {
-        width: 100%;
-        padding: 6px 9px;
-        border-radius: 7px;
-        font-size: 13px;
-        font-family: inherit;
-        border: 1px solid var(--field-border);
-        background-color: var(--field-bg) !important;
-        color: var(--field-color) !important;
-        outline: none;
-        cursor: pointer;
-        color-scheme: light dark;
-      }
-      select:focus {
-        border-color: var(--accent);
-      }
-      option {
-        background-color: var(--field-bg) !important;
-        color: var(--field-color) !important;
-      }
-      @media (prefers-color-scheme: dark) {
-        select, option {
-          background-color: #28292c !important;
-          color: #ececf1 !important;
-        }
-      }
-      @media (prefers-color-scheme: light) {
-        select, option {
-          background-color: #ffffff !important;
-          color: #111827 !important;
-        }
-      }
-
-      input.field {
-        width: 100%;
-        padding: 7px 9px;
-        border-radius: 7px;
-        font-size: 13px;
-        font-family: inherit;
-        border: 1px solid var(--field-border);
-        background: var(--field-bg);
-        color: var(--field-color);
-        margin-bottom: 8px;
-      }
-      .field-label {
-        display: block;
-        font-size: 11px;
-        color: var(--sub);
-        margin: 0 0 3px;
-      }
-
-      label.mode {
-        display: block;
-        margin-bottom: 8px;
-        cursor: pointer;
-      }
-      label.mode:last-child {
-        margin-bottom: 0;
-      }
-      .mode-title {
-        font-weight: 600;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-      .mode-desc {
-        margin: 2px 0 0 20px;
-        color: var(--sub);
-        font-size: 11px;
-        line-height: 1.35;
-      }
-      .mode-desc.warn {
-        color: #d97706;
-      }
-
-      .row {
+      .popup-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        padding: 21px 20px;
+        border-bottom: 1px solid var(--line);
       }
-      .toggle {
+      .popup-header > div {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .popup-header strong {
+        font-size: 19px;
+        font-weight: 600;
+        color: var(--strong);
+      }
+      .popup-header img {
+        display: block;
+        width: 21px;
+        height: 28px;
+        object-fit: contain;
+      }
+      .popup-header > button {
+        border: 0;
+        background: none;
+        color: #767680;
+        padding: 4px;
+        display: flex;
+      }
+      .popup-header > button:hover {
+        color: #a3a3b0;
+      }
+
+      /* 2. POWER ROW */
+      .popup-power-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 17px 20px;
+        border-bottom: 1px solid #ffffff08;
+      }
+      .popup-power-row > span {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 10px;
+        color: #93939f;
+      }
+
+      /* Switch (reference: scaled .75, origin right) */
+      .switch {
         position: relative;
-        width: 36px;
-        height: 20px;
+        display: inline-block;
+        width: 44px;
+        height: 24px;
+        flex: none;
+        transform: scale(0.75);
+        transform-origin: right center;
       }
-      .toggle input {
+      .switch input {
+        position: absolute;
         opacity: 0;
         width: 100%;
         height: 100%;
-        position: absolute;
         margin: 0;
         cursor: pointer;
       }
-      .toggle i {
+      .switch i {
         position: absolute;
         inset: 0;
-        border-radius: 10px;
-        background: rgba(127, 127, 127, 0.4);
-        transition: background .15s;
+        border-radius: 12px;
+        background: #2a2a33;
+        border: 1px solid #ffffff14;
+        transition: background 0.15s;
         pointer-events: none;
       }
-      .toggle i::after {
+      .switch i::after {
         content: "";
         position: absolute;
-        top: 2px;
-        left: 2px;
+        top: 3px;
+        left: 3px;
         width: 16px;
         height: 16px;
         border-radius: 50%;
-        background: #ffffff;
-        transition: left .15s;
+        background: #6d6d7a;
+        transition: left 0.15s, background 0.15s;
       }
-      .toggle input:checked + i {
-        background: #2e9e5b;
+      .switch input:checked + i {
+        background: #143023;
+        border-color: var(--accent-soft);
       }
-      .toggle input:checked + i::after {
-        left: 18px;
+      .switch input:checked + i::after {
+        left: 23px;
+        background: var(--accent);
       }
 
+      /* 3. OVERVIEW TAB */
+      .popup-balance {
+        padding: 25px 20px 23px;
+        position: relative;
+      }
+      .popup-balance > span {
+        font-family: var(--mono);
+        font-size: 7px;
+        letter-spacing: 0.08em;
+        color: #70707d;
+      }
+      .popup-balance > strong {
+        font-size: 35px;
+        font-weight: 450;
+        display: block;
+        margin-top: 11px;
+        color: var(--emerald-bright);
+      }
+      .popup-balance > a,
+      #open-payouts {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 9px;
+        position: absolute;
+        right: 20px;
+        bottom: 30px;
+        color: #82bba3;
+        cursor: pointer;
+        background: none;
+        border: 0;
+        padding: 0;
+      }
+      .popup-balance > a:hover,
+      #open-payouts:hover {
+        color: #a4dcbe;
+      }
+
+      .popup-mini-stats {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        margin: 0 20px;
+        padding: 20px 0;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+      .popup-mini-stats > div {
+        display: grid;
+        grid-template-columns: 18px 1fr;
+        gap: 7px;
+        align-items: center;
+      }
+      .popup-mini-stats svg {
+        color: #689381;
+      }
+      .popup-mini-stats b {
+        font-weight: 400;
+        font-size: 13px;
+        color: var(--strong);
+      }
+      .popup-mini-stats span {
+        grid-column: 2;
+        font-size: 8px;
+        color: var(--sub);
+      }
+
+      /* Controls: control-group / control-label / tiles (reference CSS) */
+      .popup-expanded-controls {
+        padding: 21px 20px;
+      }
+      .control-group {
+        margin-bottom: 19px;
+      }
+      .control-group:last-child {
+        margin-bottom: 0;
+      }
+      .control-label {
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        font-size: 7px;
+        font-family: var(--mono);
+        letter-spacing: 0.08em;
+        color: #728178;
+        margin-bottom: 12px;
+      }
+      .display-mode-tiles {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .display-mode-tiles > label {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        text-align: left;
+        padding: 12px 10px;
+        border: 1px solid #ffffff0e;
+        background: #111714;
+        color: #748b7c;
+        border-radius: 4px;
+        font-size: 9px;
+        cursor: pointer;
+      }
+      .display-mode-tiles > label > span {
+        flex: 1;
+      }
+      .display-mode-tiles > label > em {
+        font-style: normal;
+        display: flex;
+        color: #3f584a;
+      }
+      .display-mode-tiles > label:has(input:checked) {
+        border-color: #317950;
+        background: #183325;
+        color: #add6bd;
+      }
+      .display-mode-tiles > label:has(input:checked) > em {
+        color: var(--accent);
+      }
+      .display-mode-tiles > label:has(input:focus-visible),
+      .placement-tiles > label:has(input:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      .display-mode-tiles input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .placement-tiles {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .placement-tiles > label {
+        padding: 12px 10px 10px;
+        background: #121714;
+        border: 1px solid #ffffff10;
+        border-radius: 5px;
+        color: #7a8b81;
+        cursor: pointer;
+        display: block;
+      }
+      .placement-tiles > label:has(input:checked) {
+        border-color: #337b54;
+        background: #143023;
+        color: #a2d2b7;
+      }
+      .placement-tiles input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .placement-tiles > label > span {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        font-size: 8px;
+        margin-top: 10px;
+      }
+      .placement-diagram {
+        width: 68px;
+        height: 44px;
+        border: 1px solid #5c756844;
+        border-radius: 3px;
+        position: relative;
+        margin: auto;
+        background: #101a14;
+      }
+      .placement-diagram > i {
+        position: absolute;
+        top: 7px;
+        right: 6px;
+        height: 6px;
+        width: 35px;
+        border-radius: 2px;
+        background: #829c8d38;
+      }
+      .placement-diagram > em {
+        position: absolute;
+        bottom: 5px;
+        left: 6px;
+        right: 6px;
+        height: 6px;
+        border-radius: 2px;
+        background: #829c8d38;
+      }
+      .placement-diagram > b {
+        position: absolute;
+        top: 17px;
+        left: 10px;
+        right: 10px;
+        height: 6px;
+        border-radius: 1px;
+        background: #3bae78;
+      }
+      .placement-diagram.above_composer > b {
+        top: auto;
+        bottom: 15px;
+      }
+
+      /* Ad time + theme rows */
+      .popup-range-row {
+        padding: 19px 20px 0;
+      }
+      .popup-range-row .control-label {
+        justify-content: space-between;
+      }
+      .popup-range-row input[type="range"] {
+        width: 100%;
+        margin: 2px 0 5px;
+        accent-color: var(--accent);
+      }
+      .range-scale {
+        display: flex;
+        justify-content: space-between;
+        font-size: 8px;
+        color: #575765;
+        font-family: var(--mono);
+      }
+      .popup-theme-row {
+        padding: 19px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      .popup-theme-row > span {
+        font-size: 9px;
+        color: #93939f;
+      }
+
+      select {
+        background: #17171b;
+        border: 1px solid var(--field-border);
+        border-radius: 4px;
+        color: #a3a3b0;
+        font-size: 10px;
+        cursor: pointer;
+        padding: 5px 7px;
+      }
+      option {
+        background: #17171b;
+        color: #c2c2cc;
+      }
+
+      /* 4. PAUSE BANNER (amber, reference ad-paused language) */
       #pause-banner {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        border: 1px solid rgba(217, 119, 6, 0.4);
+        border: 1px solid #fbbf2440;
         border-radius: 7px;
-        padding: 7px 9px;
-        margin: 8px 0;
-        background: rgba(217, 119, 6, 0.08);
+        padding: 10px 12px;
+        margin: 0 20px 14px;
+        background: #fbbf240f;
       }
       #pause-banner b {
         display: block;
-        color: #d97706;
-        font-size: 12px;
+        color: var(--amber);
+        font-size: 11px;
       }
       #pause-banner p {
-        margin: 1px 0 0;
-        font-size: 11px;
-        color: var(--sub);
-        line-height: 1.3;
+        margin: 2px 0 0;
+        font-size: 10px;
+        color: #9b9ba6;
+        line-height: 1.35;
+      }
+      #pause-banner button {
+        border: 1px solid #fbbf2440;
+        background: #fbbf2412;
+        color: var(--amber);
+        border-radius: 4px;
+        font-size: 10px;
+        padding: 5px 9px;
+        white-space: nowrap;
       }
 
-      /* Buttons */
-      button.action {
-        width: 100%;
-        padding: 7px 10px;
-        border-radius: 7px;
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-        border: 1px solid var(--field-border);
-        background: var(--field-bg);
-        color: var(--field-color);
-        transition: background .15s ease, opacity .15s ease;
-      }
-      button.action:hover {
-        opacity: .85;
-      }
-      button.primary-btn {
-        background: #111827;
-        color: #ffffff;
-        border-color: #111827;
-      }
-      @media (prefers-color-scheme: dark) {
-        button.primary-btn {
-          background: #ffffff;
-          color: #111827;
-          border-color: #ffffff;
-        }
-      }
-
-      button.link {
-        display: block;
-        width: 100%;
-        background: none;
-        border: none;
-        color: var(--sub);
-        text-decoration: underline;
-        cursor: pointer;
-        padding: 4px 0;
-        font-size: 11px;
-        text-align: center;
-      }
-      button.link:hover {
-        color: var(--text);
-      }
-      button.link-btn {
-        background: none;
-        border: none;
-        color: var(--sub);
-        text-decoration: underline;
-        cursor: pointer;
-        font-size: 12px;
-        padding: 0;
-      }
-      button.link-btn:hover {
-        color: var(--text);
-      }
-
-      /* 3. STATS & FOOTER */
-      .stats {
+      /* 6. SYNC + DASHBOARD BUTTONS */
+      .popup-open {
         display: flex;
-        gap: 8px;
-        margin: 12px 0 8px;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        width: calc(100% - 40px);
+        margin: 0 20px 9px;
+        font-size: 10px;
+        padding: 11px;
+        border: 1px solid var(--field-border);
+        border-radius: 4px;
+        background: #17171b;
+        color: #c2c2cc;
       }
-      .stat {
-        flex: 1;
-        text-align: center;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        padding: 8px 4px;
-        background: var(--field-bg);
+      .popup-open:hover {
+        border-color: #ffffff24;
       }
-      .stat b {
-        display: block;
-        font-size: 15px;
-        color: var(--text);
+      .popup-open.primary {
+        background: #10b981;
+        border-color: #10b981;
+        color: #06120d;
+        font-weight: 600;
+        margin-bottom: 12px;
       }
-      .stat span {
-        font-size: 9px;
-        color: var(--sub);
-        text-transform: uppercase;
-        letter-spacing: .05em;
+      .popup-open.primary:hover {
+        background: #0ea371;
       }
 
-      /* Ad-only rate limit: fills as the hourly allowance is consumed and
-         turns amber/red before ads stop, without implying AI is throttled. */
+      /* 7. RATE LIMIT METER */
       .rate-limit {
-        margin: 10px 0 8px;
-        padding: 8px 10px;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        background: var(--field-bg);
+        margin: 0 20px 12px;
+        padding: 10px 12px;
+        border: 1px solid var(--field-border);
+        border-radius: 7px;
+        background: #121217;
       }
       .rate-limit-head {
         display: flex;
         align-items: baseline;
         justify-content: space-between;
         gap: 8px;
-        font-size: 11px;
+        font-size: 9px;
       }
       .rate-limit-head span:first-child {
         font-weight: 600;
+        color: #93939f;
       }
       .rate-limit-head span:last-child {
         color: var(--sub);
-        font-size: 10px;
+        font-size: 9px;
+        font-family: var(--mono);
       }
       .rate-track {
-        height: 6px;
-        margin-top: 6px;
+        height: 5px;
+        margin-top: 7px;
         border-radius: 999px;
         overflow: hidden;
-        background: rgba(127, 127, 127, 0.18);
+        background: #ffffff0f;
       }
       .rate-fill {
         display: block;
         width: 0%;
         height: 100%;
         border-radius: inherit;
-        background: #2e9e5b;
-        transition: width .3s ease, background .2s ease;
+        background: var(--accent);
+        transition: width 0.3s ease, background 0.2s ease;
       }
       .rate-limit.warn .rate-fill {
-        background: #d97706;
+        background: var(--amber);
       }
       .rate-limit.limited .rate-fill {
-        background: #dc2626;
+        background: var(--red);
       }
       .rate-limit.limited .rate-limit-head span:first-child {
-        color: #dc2626;
+        color: var(--red);
       }
       .rate-detail {
-        margin: 5px 0 0;
-        font-size: 10px;
-        line-height: 1.3;
+        margin: 6px 0 0;
+        font-size: 9px;
+        line-height: 1.35;
         color: var(--sub);
       }
 
-      .links {
-        margin-top: 10px;
-        border-top: 1px solid var(--border);
-        padding-top: 6px;
+      /* 8. ACCOUNT ROW (settings tab) */
+      .popup-settings {
+        padding: 21px 20px 25px;
+        border-top: 1px solid var(--line);
+      }
+      .popup-settings > .eyebrow {
+        display: block;
+        margin-bottom: 6px;
+      }
+      .popup-site-setting {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 0;
+        border-bottom: 1px solid #ffffff08;
+        font-size: 11px;
+        color: #adadba;
+      }
+      .popup-site-setting > span {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .popup-site-setting svg {
+        color: #689381;
+      }
+      .account-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 0;
+        border-bottom: 1px solid #ffffff08;
+        font-size: 11px;
+      }
+      .account-email {
+        color: #adadba;
+        max-width: 170px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .popup-settings button.link-btn {
+        background: none;
+        border: 0;
+        color: #767680;
+        font-size: 10px;
+        text-decoration: underline;
+        padding: 0;
+      }
+      .popup-settings button.link-btn:hover {
+        color: #a3a3b0;
+      }
+      .popup-privacy {
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        font-size: 9px;
+        color: #68927f;
+        margin-top: 22px;
+      }
+
+      /* 9. FOOTER + LINKS */
+      .popup-footer-links {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 2px 8px;
+        padding: 10px 20px 6px;
+        border-top: 1px solid var(--line);
+      }
+      .popup-footer-links button {
+        background: none;
+        border: 0;
+        color: #767680;
+        font-size: 10px;
+        padding: 3px 0;
+        text-align: left;
+      }
+      .popup-footer-links button:hover {
+        color: #a3a3b0;
+        text-decoration: underline;
+      }
+      .popup-footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 13px 20px;
+        border-top: 1px solid var(--line);
+        font-family: var(--mono);
+        font-size: 6px;
+        letter-spacing: 0.08em;
+        color: #575765;
       }
 
+      /* 10. INTRO + AUTH (dark restyle) */
       .intro {
-        border: 1px solid var(--border);
-        border-radius: 9px;
-        padding: 10px 12px;
-        margin: 0 0 12px;
+        margin: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 21px 20px;
       }
-      .intro h2 { font-size: 13px; margin: 0 0 6px; }
-      .intro ul { margin: 0; padding-left: 16px; line-height: 1.45; font-size: 12px; }
-      .intro li { margin-bottom: 4px; }
-      .intro-perms { font-size: 10px; color: var(--sub); line-height: 1.35; margin: 6px 0 0; }
-      .error { color: #dc2626; font-size: 12px; margin: 6px 0 0; line-height: 1.35; }
-      .auth-hint { font-size: 11px; color: var(--sub); margin: 0 0 6px; }
-      .server { margin-top: 10px; font-size: 11px; }
-      .server summary { cursor: pointer; color: var(--sub); }
-      .server-note { font-size: 11px; color: var(--sub); margin: 4px 0 0; }
+      .intro h2 {
+        font-size: 13px;
+        font-weight: 600;
+        margin: 0 0 8px;
+        color: var(--strong);
+      }
+      .intro ul {
+        margin: 0;
+        padding-left: 16px;
+        line-height: 1.5;
+        font-size: 11px;
+        color: #93939f;
+      }
+      .intro li {
+        margin-bottom: 5px;
+      }
+      .intro li b {
+        color: #c2c2cc;
+        font-weight: 600;
+      }
+      .intro-perms {
+        font-size: 9px;
+        color: var(--sub);
+        line-height: 1.4;
+        margin: 10px 0 0;
+      }
+      .intro button {
+        margin-top: 12px;
+        width: 100%;
+        border: 0;
+        border-radius: 4px;
+        background: var(--accent);
+        color: #06120d;
+        font-weight: 600;
+        font-size: 11px;
+        padding: 10px;
+      }
 
-      [hidden] { display: none !important; }
+      .auth-block {
+        padding: 21px 20px 25px;
+      }
+      .auth-lead {
+        font-size: 10px;
+        color: #93939f;
+        line-height: 1.5;
+        margin: 0 0 14px;
+      }
+      .field-label {
+        display: block;
+        font-size: 8px;
+        font-family: var(--mono);
+        letter-spacing: 0.08em;
+        color: #70707d;
+        margin: 0 0 5px;
+      }
+      input.field {
+        width: 100%;
+        padding: 10px 11px;
+        border-radius: 4px;
+        font-size: 12px;
+        background: #131b17;
+        border: 1px solid var(--field-border);
+        color: var(--field-color);
+        margin-bottom: 11px;
+      }
+      input.field::placeholder {
+        color: #5d7267;
+      }
+      input.field:focus {
+        border-color: var(--accent-soft);
+        outline: none;
+      }
+      .auth-hint {
+        font-size: 9px;
+        color: var(--sub);
+        margin: -5px 0 10px;
+      }
+      .error {
+        color: var(--red);
+        font-size: 10px;
+        margin: 4px 0 10px;
+        line-height: 1.4;
+      }
+      .auth-submit {
+        width: 100%;
+        border: 0;
+        border-radius: 4px;
+        background: var(--accent);
+        color: #06120d;
+        font-weight: 600;
+        font-size: 11px;
+        padding: 11px;
+        transition: opacity 0.15s ease;
+      }
+      .auth-submit:hover {
+        opacity: 0.88;
+      }
+      button.link {
+        display: block;
+        width: 100%;
+        background: none;
+        border: 0;
+        color: #767680;
+        cursor: pointer;
+        padding: 10px 0 0;
+        font-size: 10px;
+        text-align: center;
+      }
+      button.link:hover {
+        color: #a3a3b0;
+      }
+      .server {
+        margin-top: 14px;
+        font-size: 10px;
+      }
+      .server summary {
+        cursor: pointer;
+        color: #767680;
+      }
+      .server summary:hover {
+        color: #a3a3b0;
+      }
+      .server .popup-open {
+        width: 100%;
+        margin: 8px 0 4px;
+      }
+      .server-note {
+        font-size: 9px;
+        color: var(--sub);
+        margin: 5px 0 0;
+      }
     </style>
   </head>
   <body>
-    <!-- 1. BRAND -->
-    <header class="brand-header">
-      <div class="brand-row">
-        <div class="brand-logo">m</div>
-        <div class="brand-info">
-          <h1>MeanTime</h1>
-          <p class="sub">Micro-ads during AI wait time. You keep 55%.</p>
+    <div class="extension-popup" data-testid="extension-popup">
+      <!-- POPUP HEADER -->
+      <div class="popup-header">
+        <div>
+          <img src="/brand/meantime-mark.png" alt="MeanTime" />
+          <strong>meantime</strong>
         </div>
-      </div>
-    </header>
-
-    <section id="intro-view" class="intro" aria-labelledby="intro-title" hidden>
-      <h2 id="intro-title">How MeanTime works</h2>
-      <ul>
-        <li><b>Small, labelled text ad</b> appears while the AI is thinking — in the thinking bubble or above the prompt box.</li>
-        <li><b>View time</b> earns the payout (55% revenue share).</li>
-        <li><b>Your prompts stay private.</b> Prompt text is never read or stored.</li>
-      </ul>
-      <p class="intro-perms">Permissions: storage, alarms, idle. Content script reads DOM placement only.</p>
-      <button id="intro-dismiss" class="action" type="button" style="margin-top: 8px;">Got it</button>
-    </section>
-
-    <!-- AUTH VIEW (when not signed in) -->
-    <section id="auth-view">
-      <p style="color: var(--sub); font-size: 12px; line-height: 1.4; margin: 0 0 10px;">
-        Sign in to earn. Ads appear during AI wait time and you can pause anytime.
-      </p>
-      <form id="auth-form">
-        <label class="field-label" for="auth-email">Email</label>
-        <input id="auth-email" class="field" type="email" autocomplete="email" required />
-        <label class="field-label" for="auth-password">Password</label>
-        <input id="auth-password" class="field" type="password" autocomplete="current-password" required />
-        <p id="auth-hint" class="auth-hint">At least 10 characters.</p>
-        <p id="auth-error" class="error" role="alert" hidden></p>
-        <button id="auth-submit" class="action primary-btn" type="submit">Sign in</button>
-        <button id="auth-toggle" class="link" type="button">New here? Create an account</button>
-      </form>
-
-      <details class="server">
-        <summary>Server settings</summary>
-        <label class="field-label" for="api-base" style="margin-top: 6px;">API URL</label>
-        <input id="api-base" class="field" type="url" placeholder="http://localhost:3001" />
-        <button id="save-server" class="action" type="button">Save server</button>
-        <p id="server-note" class="server-note"></p>
-      </details>
-    </section>
-
-    <!-- SIGNED-IN APP VIEW -->
-    <div id="app-view" hidden>
-      <!-- Account Info -->
-      <div class="account">
-        <span id="account-email" class="account-email"></span>
-        <button id="sign-out" class="link-btn" type="button">Sign out</button>
+        <button
+          id="settings-toggle"
+          type="button"
+          title="Supported sites"
+          aria-label="Toggle settings"
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 17H5" />
+            <path d="M19 7h-9" />
+            <circle cx="17" cy="17" r="3" />
+            <circle cx="7" cy="7" r="3" />
+          </svg>
+        </button>
       </div>
 
-      <!-- 2. QUICK CONTROLS: Theme, Preferred Ad Time, Ad Position, Mode, Pause Setting -->
+      <!-- FIRST-RUN INTRO -->
+      <section id="intro-view" class="intro" aria-labelledby="intro-title" hidden>
+        <h2 id="intro-title">How MeanTime works</h2>
+        <ul>
+          <li><b>Small, labelled text ad</b> appears while the AI is thinking — in the thinking bubble or above the prompt box.</li>
+          <li><b>View time</b> earns the payout (55% revenue share).</li>
+          <li><b>Your prompts stay private.</b> Prompt text is never read or stored.</li>
+        </ul>
+        <p class="intro-perms">Permissions: storage, alarms, idle. Content script reads DOM placement only.</p>
+        <button id="intro-dismiss" type="button">Got it</button>
+      </section>
 
-      <!-- Control 1: Theme -->
-      <fieldset>
-        <legend>Theme</legend>
-        <select id="theme">
-          <option value="auto">Auto (match website)</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </fieldset>
-
-      <!-- Control 2: Preferred (max) ad time -->
-      <fieldset>
-        <legend>Preferred ad time: <span id="max-duration-label">15s</span></legend>
-        <input
-          type="range"
-          id="max-duration"
-          min="2"
-          max="15"
-          step="1"
-          value="15"
-          style="width: 100%; margin: 4px 0;"
-        />
-        <div style="display: flex; justify-content: space-between; font-size: 10px; color: var(--sub);">
-          <span>2s (quick)</span>
-          <span>5s (standard)</span>
-          <span>15s (max earnings)</span>
-        </div>
-      </fieldset>
-
-      <!-- Control 3: Ad position -->
-      <fieldset>
-        <legend>Ad position</legend>
-        <select id="placement">
-          <option value="thinking_indicator">In the thinking bubble</option>
-          <option value="above_composer">Above prompt box</option>
-        </select>
-        <p class="mode-desc" style="margin-left: 0;">
-          In the thinking bubble sits where the AI's thinking indicator appears. Above prompt box floats just above the composer.
+      <!-- AUTH VIEW (signed out) -->
+      <section id="auth-view" class="auth-block">
+        <p class="auth-lead">
+          Sign in to earn. Ads appear during AI wait time and you can pause anytime.
         </p>
-      </fieldset>
+        <form id="auth-form">
+          <label class="field-label" for="auth-email">EMAIL</label>
+          <input id="auth-email" class="field" type="email" autocomplete="email" required />
+          <label class="field-label" for="auth-password">PASSWORD</label>
+          <input id="auth-password" class="field" type="password" autocomplete="current-password" required />
+          <p id="auth-hint" class="auth-hint">At least 10 characters.</p>
+          <p id="auth-error" class="error" role="alert" hidden></p>
+          <button id="auth-submit" class="auth-submit" type="submit">Sign in</button>
+          <button id="auth-toggle" class="link" type="button">New here? Create an account</button>
+        </form>
 
-      <!-- Control 4: Mode -->
-      <fieldset>
-        <legend>Mode</legend>
-        <label class="mode">
-          <span class="mode-title">
-            <input type="radio" name="displayMode" value="persist_until_5s" />
-            Guaranteed Persistence
-          </span>
-          <p class="mode-desc">
-            Recommended. Stays visible until required duration completes.
-          </p>
-        </label>
-        <label class="mode">
-          <span class="mode-title">
-            <input type="radio" name="displayMode" value="wait_time_only" />
-            Strict Wait-Time Only
-          </span>
-          <p class="mode-desc warn">
-            Closes immediately when AI streams. Early close if response is fast.
-          </p>
-        </label>
-      </fieldset>
+        <details class="server">
+          <summary>Server settings</summary>
+          <label class="field-label" for="api-base" style="margin-top: 12px;">API URL</label>
+          <input id="api-base" class="field" type="url" placeholder="http://localhost:3001" />
+          <button id="save-server" class="popup-open" type="button">Save server</button>
+          <p id="server-note" class="server-note"></p>
+        </details>
+      </section>
 
-      <!-- Control 5: Pause setting -->
-      <fieldset>
-        <legend>Pause setting</legend>
-        <div class="row" style="margin-bottom: 6px;">
-          <span><b>Ads enabled</b></span>
-          <span class="toggle"><input type="checkbox" id="enabled" /><i></i></span>
-        </div>
-
-        <div id="pause-banner" role="status" hidden>
-          <div>
-            <b>Ads paused</b>
-            <p id="pause-detail"></p>
+      <!-- SIGNED-IN OVERVIEW -->
+      <div id="app-view" hidden>
+        <div id="overview-section">
+          <!-- POWER ROW -->
+          <div class="popup-power-row">
+            <span id="power-row-label">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2v10" />
+                <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+              </svg>
+              <span id="power-label">Making time count</span>
+            </span>
+            <label class="switch" aria-label="Enable MeanTime extension">
+              <input type="checkbox" id="enabled" />
+              <i></i>
+            </label>
           </div>
-          <button id="pause-resume" class="action" type="button" style="width: auto; padding: 4px 8px; font-size: 11px;">Resume</button>
+
+          <!-- PAUSE BANNER -->
+          <div id="pause-banner" role="status" hidden>
+            <div>
+              <b>Ads paused</b>
+              <p id="pause-detail"></p>
+            </div>
+            <button id="pause-resume" type="button">Resume</button>
+          </div>
+
+          <!-- VAULT BALANCE -->
+          <div class="popup-balance">
+            <span>YOUR VAULT</span>
+            <strong class="mono" id="stat-balance">–</strong>
+            <button id="open-payouts" type="button" title="Open payouts">
+              Payouts
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 7h10v10" />
+                <path d="M7 17 17 7" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- MINI STATS -->
+          <div class="popup-mini-stats">
+            <div>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z" />
+              </svg>
+              <b class="mono" id="stat-cache">–</b>
+              <span>Ads cached</span>
+            </div>
+            <div>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 13v8" />
+                <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" />
+                <path d="m8 17 4-4 4 4" />
+              </svg>
+              <b class="mono" id="stat-pending">–</b>
+              <span>Pending sync</span>
+            </div>
+          </div>
+
+          <!-- CONTROLS: DISPLAY MODE / PLACEMENT / AD TIME / THEME -->
+          <div class="popup-expanded-controls">
+            <div class="control-group">
+              <span class="control-label">DISPLAY MODE</span>
+              <div class="display-mode-tiles">
+                <label title="Keeps the ad until the campaign duration, default 5s. Dismissing or hiding the page still cancels eligibility.">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                  <span>Guaranteed view</span>
+                  <em>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                  </em>
+                  <input type="radio" name="displayMode" value="persist_until_5s" />
+                </label>
+                <label title="Ends when the AI responds. A shorter wait than the campaign duration earns no payout.">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 22h14" />
+                    <path d="M5 2h14" />
+                    <path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22" />
+                    <path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" />
+                  </svg>
+                  <span>Wait only</span>
+                  <em>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                  </em>
+                  <input type="radio" name="displayMode" value="wait_time_only" />
+                </label>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span class="control-label">PLACEMENT</span>
+              <div class="placement-tiles">
+                <label>
+                  <div class="placement-diagram thinking_indicator"><i></i><b></b><em></em></div>
+                  <input type="radio" name="placement" value="thinking_indicator" />
+                  <span>Thinking bubble</span>
+                </label>
+                <label>
+                  <div class="placement-diagram above_composer"><i></i><b></b><em></em></div>
+                  <input type="radio" name="placement" value="above_composer" />
+                  <span>Above prompt box</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="control-group popup-range-row" style="padding: 0; margin-bottom: 0;">
+              <span class="control-label" style="margin-bottom: 8px;">
+                AD TIME
+                <b id="max-duration-label" class="mono" style="color: #add6bd; font-weight: 400;">15s</b>
+              </span>
+              <input type="range" id="max-duration" min="2" max="15" step="1" value="15" aria-label="Preferred ad time" />
+              <div class="range-scale">
+                <span>2s</span>
+                <span>5s</span>
+                <span>15s</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- THEME -->
+          <div class="popup-theme-row">
+            <span>Ad theme</span>
+            <select id="theme" aria-label="Ad theme">
+              <option value="auto">Auto (match website)</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </div>
+
+          <!-- PAUSE SETTING -->
+          <div style="display: flex; gap: 6px; align-items: center; padding: 0 20px 17px;">
+            <select id="pause-duration" style="flex: 1;" aria-label="Pause duration">
+              <option value="5">5 minutes</option>
+              <option value="10">10 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="60">1 hour</option>
+              <option value="restart">Until restart</option>
+              <option value="indefinite">Until resumed</option>
+            </select>
+            <button class="popup-open" id="pause-apply" type="button" style="width: auto; margin: 0; padding: 8px 12px; white-space: nowrap;">Pause</button>
+          </div>
+
+          <!-- RATE LIMIT METER -->
+          <div class="rate-limit" id="rate-limit" hidden>
+            <div class="rate-limit-head">
+              <span id="rate-limit-label">Ad capacity</span>
+              <span id="rate-limit-value">—</span>
+            </div>
+            <div class="rate-track" id="rate-track" role="progressbar" aria-label="Ad rate limit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span class="rate-fill" id="rate-fill"></span>
+            </div>
+            <p class="rate-detail" id="rate-detail">Only ad requests are limited — your AI chats are never throttled.</p>
+          </div>
+
+          <!-- SYNC + DASHBOARD -->
+          <button class="popup-open" id="sync-now" type="button">↻ Sync pending now</button>
+          <button class="popup-open primary" id="open-dashboard" type="button">Open earnings dashboard</button>
         </div>
 
-        <div style="display: flex; gap: 6px; align-items: center; margin-top: 6px;">
-          <select id="pause-duration" style="flex: 1;">
-            <option value="5">5 minutes</option>
-            <option value="10">10 minutes</option>
-            <option value="15">15 minutes</option>
-            <option value="60">1 hour</option>
-            <option value="restart">Until restart</option>
-            <option value="indefinite">Until resumed</option>
-          </select>
-          <button class="action" id="pause-apply" type="button" style="width: auto; padding: 6px 10px; white-space: nowrap;">Pause</button>
+        <!-- SETTINGS TAB -->
+        <div id="settings-section" class="popup-settings" hidden>
+          <span class="eyebrow">ACCOUNT</span>
+          <div class="account-row">
+            <span id="account-email" class="account-email"></span>
+            <button id="sign-out" class="link-btn" type="button">Sign out</button>
+          </div>
+
+          <span class="eyebrow" style="display: block; margin: 18px 0 6px;">SUPPORTED SITES</span>
+          <div class="popup-site-setting"><span>ChatGPT</span></div>
+          <div class="popup-site-setting"><span>Claude</span></div>
+          <div class="popup-site-setting"><span>Gemini</span></div>
+          <div class="popup-site-setting"><span>DeepSeek</span></div>
+          <div class="popup-site-setting"><span>Grok</span></div>
+
+          <div class="popup-privacy">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+            Prompts stay yours.
+          </div>
         </div>
-      </fieldset>
-
-      <!-- 3. STATS, SYNC BUTTON, OPEN DASHBOARD, AND FOUR LINKS -->
-
-      <!-- Stats -->
-      <div class="stats">
-        <div class="stat"><b id="stat-balance">–</b><span>earned</span></div>
-        <div class="stat"><b id="stat-cache">–</b><span>ads cached</span></div>
-        <div class="stat"><b id="stat-pending">–</b><span>pending sync</span></div>
       </div>
 
-      <!-- Ad-only hourly rate limit / exhaustion bar -->
-      <div class="rate-limit" id="rate-limit" hidden>
-        <div class="rate-limit-head">
-          <span id="rate-limit-label">Ad capacity</span>
-          <span id="rate-limit-value">—</span>
-        </div>
-        <div class="rate-track" id="rate-track" role="progressbar" aria-label="Ad rate limit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-          <span class="rate-fill" id="rate-fill"></span>
-        </div>
-        <p class="rate-detail" id="rate-detail">Only ad requests are limited — your AI chats are never throttled.</p>
+      <!-- FOOTER LINKS -->
+      <div class="popup-footer-links">
+        <button id="open-site" type="button">MeanTime website</button>
+        <button id="open-dashboard-link" type="button">Earnings dashboard</button>
+        <button id="open-depiction" type="button">How it looks on a page</button>
+        <button id="open-privacy" type="button">Privacy policy</button>
+        <button id="open-terms" type="button">Terms of service</button>
       </div>
 
-      <!-- Sync Button -->
-      <button class="action" id="sync-now" type="button" style="margin-top: 6px; margin-bottom: 6px;">↻ Sync pending now</button>
-
-      <!-- Open Dashboard Button -->
-      <button class="action primary-btn" id="open-dashboard" type="button" style="margin-bottom: 10px;">Open earnings dashboard</button>
-    </div>
-
-    <!-- Four links -->
-    <div class="links">
-      <button class="link" id="open-site" type="button">MeanTime website</button>
-      <button class="link" id="open-dashboard-link" type="button">Earnings dashboard</button>
-      <button class="link" id="open-privacy" type="button">Privacy policy</button>
-      <button class="link" id="open-terms" type="button">Terms of service</button>
+      <div class="popup-footer">
+        <span>MEANTIME EXTENSION</span>
+        <span>v0.1.0</span>
+      </div>
     </div>
 
     <script type="module" src="./main.ts"></script>

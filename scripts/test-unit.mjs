@@ -22,6 +22,9 @@ import { existsSync } from "node:fs";
 const SHARED_DIST = new URL("../packages/shared/dist/index.js", import.meta.url);
 const API_CADENCE_DIST = new URL("../apps/api/dist/fraud/cadence.js", import.meta.url);
 const API_TRUST_DIST = new URL("../apps/api/dist/fraud/trust.js", import.meta.url);
+const API_REFERRALS_DIST = new URL("../apps/api/dist/referrals.js", import.meta.url);
+const API_INTERESTS_DIST = new URL("../apps/api/dist/interests.js", import.meta.url);
+const API_INTELLIGENCE_DIST = new URL("../apps/api/dist/routes/intelligence.js", import.meta.url);
 
 if (!existsSync(SHARED_DIST)) {
   console.error("packages/shared/dist/index.js is missing — run `pnpm build` first.");
@@ -35,10 +38,25 @@ if (!existsSync(API_TRUST_DIST)) {
   console.error("apps/api/dist/fraud/trust.js is missing — run `pnpm build` first.");
   process.exit(2);
 }
+if (!existsSync(API_REFERRALS_DIST)) {
+  console.error("apps/api/dist/referrals.js is missing — run `pnpm build` first.");
+  process.exit(2);
+}
+if (!existsSync(API_INTERESTS_DIST)) {
+  console.error("apps/api/dist/interests.js is missing — run `pnpm build` first.");
+  process.exit(2);
+}
+if (!existsSync(API_INTELLIGENCE_DIST)) {
+  console.error("apps/api/dist/routes/intelligence.js is missing — run `pnpm build` first.");
+  process.exit(2);
+}
 
 const shared = await import(SHARED_DIST.href);
 const cadence = await import(API_CADENCE_DIST.href);
 const trust = await import(API_TRUST_DIST.href);
+const referrals = await import(API_REFERRALS_DIST.href);
+const interests = await import(API_INTERESTS_DIST.href);
+const intelligence = await import(API_INTELLIGENCE_DIST.href);
 
 let passed = 0;
 let failed = 0;
@@ -550,6 +568,95 @@ await test("extension: filterEligible deduplicates expired leases, cooldown, pla
   const eligibleForDeepSeek = filterEligible(pool, history, now, "deepseek");
   assert.equal(eligibleForDeepSeek.length, 1);
   assert.equal(eligibleForDeepSeek[0].leaseId, "l3");
+});
+
+/* -------------------------------------------------------------------------
+ * 6. Referral funding: only revenue-backed earnings qualify
+ * ------------------------------------------------------------------------- */
+await test("referral: zero qualifying advertising earnings cannot fund a bonus", () => {
+  assert.equal(referrals.referralFundingCoversBonus(0n, 500_000n), false);
+});
+
+await test("referral: platform share must cover the bonus", () => {
+  // $0.50 user earnings => 45/55 * $0.50 = ~$0.41 platform share < $0.50 reward.
+  assert.equal(referrals.referralFundingCoversBonus(500_000n, 500_000n), false);
+  // $1.00 user earnings => ~$0.82 platform share, which covers $0.50.
+  assert.equal(referrals.referralFundingCoversBonus(1_000_000n, 500_000n), true);
+});
+
+/* -------------------------------------------------------------------------
+ * 7. Insights, interests, and honest experiment math
+ * ------------------------------------------------------------------------- */
+await test("interests: one CTA click alone cannot establish targeting confidence", () => {
+  const now = Date.now();
+  const result = interests.inferInterests(
+    [{ categoryId: "tech.ai", interactionType: "insight_cta_click", occurredAt: new Date(now) }],
+    now,
+  );
+  assert.equal(result.length, 0);
+});
+
+await test("interests: read + click reaches the targeting confidence floor", () => {
+  const now = Date.now();
+  const result = interests.inferInterests(
+    [
+      { categoryId: "tech.ai", interactionType: "insight_read", occurredAt: new Date(now) },
+      { categoryId: "tech.ai", interactionType: "insight_cta_click", occurredAt: new Date(now) },
+    ],
+    now,
+  );
+  assert.equal(result.length, 1);
+  assert.equal(result[0].categoryId, "tech.ai");
+  assert.ok(result[0].confidence >= 60);
+});
+
+await test("interests: old engagement decays below the confidence floor", () => {
+  const now = Date.now();
+  const old = new Date(now - 120 * 86_400_000);
+  const result = interests.inferInterests(
+    [
+      { categoryId: "science.space", interactionType: "insight_read", occurredAt: old },
+      { categoryId: "science.space", interactionType: "insight_cta_click", occurredAt: old },
+    ],
+    now,
+  );
+  assert.equal(result.length, 0);
+});
+
+await test("interests: targeting accepts declared and high-confidence discovered only", () => {
+  const ids = interests.targetingInterestIds(
+    ["sports.cricket"],
+    [
+      { categoryId: "tech.ai", confidence: 75 },
+      { categoryId: "science.space", confidence: 30 },
+    ],
+  );
+  assert.ok(ids.has("sports.cricket"));
+  assert.ok(ids.has("tech.ai"));
+  assert.equal(ids.has("science.space"), false);
+});
+
+await test("experiment: small samples never declare a winner", () => {
+  const res = intelligence.compareProportions(
+    { views: 10, verified: 8 },
+    { views: 10, verified: 3 },
+  );
+  assert.equal(res.sufficient, false);
+  assert.equal(res.winner, null);
+});
+
+await test("experiment: a large, clear difference is significant", () => {
+  const res = intelligence.compareProportions(
+    { views: 1000, verified: 400 },
+    { views: 1000, verified: 300 },
+  );
+  assert.equal(res.sufficient, true);
+  assert.equal(res.winner, "a");
+  assert.ok(res.confidence > 0.99);
+});
+
+await test("experiment: normal CDF is centred at zero", () => {
+  assert.ok(Math.abs(intelligence.normalCdf(0) - 0.5) < 1e-9);
 });
 
 /* -------------------------------------------------------------------------

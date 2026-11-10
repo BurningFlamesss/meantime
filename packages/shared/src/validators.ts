@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   AD_COPY_LIMITS,
   CAMPAIGN_DURATION,
+  INSIGHT,
+  INTEREST_IDS,
   PLATFORM_IDS,
   PROOF_CONTENT_TYPES,
   TELEMETRY,
@@ -19,6 +21,8 @@ export const pohiSignalsSchema = z.object({
 export const impressionEventSchema = z.object({
   impressionId: z.string().uuid(),
   leaseToken: z.string().min(16).max(2048),
+  waitingSessionId: z.string().uuid().optional(),
+  rotationIndex: z.number().int().min(0).max(10).optional(),
   platform: z.string().min(1).max(32),
   placement: z.enum(["thinking_indicator", "above_composer"]),
   displayMode: z.enum(["wait_time_only", "persist_until_5s"]),
@@ -86,6 +90,11 @@ export const campaignInputSchema = z.object({
   durationSec: z.number().int().min(CAMPAIGN_DURATION.MIN_SEC).max(CAMPAIGN_DURATION.MAX_SEC).default(CAMPAIGN_DURATION.DEFAULT_SEC),
   targetPlatforms: z.array(z.string().max(32)).min(1).max(8),
   targetGeoClusters: z.array(z.string().max(16)).max(32).default([]),
+  targetInterestCategories: z.array(z.string().max(64)).max(32).default([]),
+  objective: z.string().max(120).optional(),
+  totalBudgetMicro: z.number().int().positive().max(1_000_000_000_000).optional(),
+  startsAt: z.number().int().positive().optional(),
+  endsAt: z.number().int().positive().optional(),
   maxPerDayPerUser: z.number().int().min(1).max(20).default(3),
   cooldownSec: z.number().int().min(0).max(86_400).default(1800),
 });
@@ -164,6 +173,51 @@ export const payoutRequestSchema = z.object({
 export const clickEventSchema = z.object({
   impressionId: z.string().uuid(),
   leaseToken: z.string().min(16).max(2048),
+});
+
+export const insightPreferencesSchema = z.object({
+  enabled: z.boolean().optional(),
+  topics: z.array(z.string().max(64)).max(32).optional(),
+  includeSponsored: z.boolean().optional(),
+  maxPerDay: z.number().int().min(1).max(20).optional(),
+  discoveryEnabled: z.boolean().optional(),
+});
+
+export const insightSubmissionSchema = z.object({
+  title: z.string().min(8).max(120),
+  introduction: z.string().min(20).max(400),
+  content: z.string().min(100).max(INSIGHT.MAX_CONTENT_CHARS),
+  categoryId: z.enum(INTEREST_IDS as [string, ...string[]]),
+  sourceAttribution: z.string().min(2).max(200),
+  authorAttribution: z.string().min(2).max(120).optional(),
+  destinationUrl: httpUrlSchema.optional(),
+  ctaLabel: z.string().min(2).max(40).optional(),
+  estimatedReadSeconds: z.number().int().min(15).max(600).default(60),
+});
+
+export const insightReviewSchema = z.object({
+  decision: z.enum(["approve", "reject", "suspend"]),
+  notes: z.string().max(500).optional(),
+});
+
+export const interestsUpdateSchema = z.object({
+  declared: z.array(z.enum(INTEREST_IDS as [string, ...string[]])).max(32),
+});
+
+export const discoveredInterestActionSchema = z.object({
+  categoryId: z.enum(INTEREST_IDS as [string, ...string[]]),
+  action: z.enum(["accept", "dismiss"]),
+});
+
+export const rewardClaimSchema = z.object({
+  shippingName: z.string().min(2).max(120).optional(),
+  shippingAddress: z.string().min(8).max(400).optional(),
+  shippingCountry: z.string().min(2).max(80).optional(),
+});
+
+export const rewardReviewSchema = z.object({
+  decision: z.enum(["approve", "fulfill", "reject"]),
+  notes: z.string().max(500).optional(),
 });
 
 export type TelemetryBatchInput = z.infer<typeof telemetryBatchSchema>;

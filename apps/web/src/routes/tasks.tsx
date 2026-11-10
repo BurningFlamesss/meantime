@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { Upload, Check, Clock, X } from "lucide-react";
 import { api } from "../lib/api";
-import { Shell, PageHeader } from "../lib/shell";
-import { Badge, Empty, Table } from "../lib/ui";
+import { Protected } from "../experience/Protected";
 
 export const Route = createFileRoute("/tasks")({
   component: Tasks,
@@ -27,7 +27,21 @@ const TASK_TYPES = [
   { value: "other", label: "Other" },
 ];
 
+function statusMeta(status: Task["status"]): { label: string; cls: string; Icon: typeof Check } {
+  if (status === "approved") return { label: "Approved +$0.10", cls: "good", Icon: Check };
+  if (status === "rejected") return { label: "Rejected", cls: "bad", Icon: X };
+  return { label: "Pending review", cls: "warn", Icon: Clock };
+}
+
 function Tasks() {
+  return (
+    <Protected>
+      <TasksBody />
+    </Protected>
+  );
+}
+
+function TasksBody() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [taskType, setTaskType] = useState("x");
   const [postUrl, setPostUrl] = useState("");
@@ -87,61 +101,82 @@ function Tasks() {
   }
 
   return (
-    <Shell>
-      <PageHeader
-        title="Task center"
-        description="Earn $0.10 per approved task. Screenshot proofs get a quick human review."
-      />
+    <div className="task-layout">
+      <h1>Task center</h1>
+      <p className="task-lede">
+        Earn $0.10 per approved task. Screenshot proofs get a quick human review.
+      </p>
 
-      <form onSubmit={submit} className="card-pad space-y-4">
-        <div>
-          <label className="label">Task</label>
-          <select value={taskType} onChange={(e) => setTaskType(e.target.value)} className="input">
-            {TASK_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>{t.label}</option>
-            ))}
-          </select>
+      <form onSubmit={submit} className="task-form">
+        <h2>Submit a task</h2>
+        <div className="task-row">
+          <label>
+            <span className="auth-label">Task</span>
+            <select value={taskType} onChange={(e) => setTaskType(e.target.value)}>
+              {TASK_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>{t.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="auth-label">Post URL</span>
+            <input type="url" required value={postUrl} onChange={(e) => setPostUrl(e.target.value)}
+              placeholder="https://x.com/you/status/…" />
+          </label>
         </div>
-
-        <div>
-          <label className="label">Post URL</label>
-          <input type="url" required value={postUrl} onChange={(e) => setPostUrl(e.target.value)}
-            placeholder="https://x.com/you/status/…" className="input" />
-        </div>
-
-        <div>
-          <label className="label">Screenshot proof</label>
-          <input type="file" accept="image/png,image/jpeg,image/webp" required onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm text-neutral-500 file:mr-4 file:rounded-lg file:border-0 file:bg-neutral-100 file:px-4 file:py-2 file:text-sm file:font-medium file:text-neutral-900 hover:file:bg-neutral-200" />
-        </div>
-
+        <label className="task-file">
+          <Upload size={14} />
+          <span className="task-file-name">{file ? file.name : "Attach a screenshot proof"}</span>
+          <span className="task-note">PNG, JPEG, or WebP · 5 MB max</span>
+          <input type="file" accept="image/png,image/jpeg,image/webp" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        </label>
         <div className="flex items-center gap-3">
-          <button type="submit" disabled={busy} className="btn-primary">
+          <button type="submit" disabled={busy} className="button primary">
             {busy ? "Uploading…" : "Submit for review"}
           </button>
-          {message && <p className="text-sm text-neutral-500">{message}</p>}
+          {message && <p className="task-note">{message}</p>}
         </div>
       </form>
 
-      <section className="mt-8">
-        <h2 className="mb-3 text-sm font-semibold text-neutral-900">My submissions</h2>
-        <Table head={["Task", "Submitted", "Status"]}>
-          {tasks.map((t) => (
-            <tr key={t.id}>
-              <td className="px-4 py-3 capitalize">{t.taskType.replace("_", " ")}</td>
-              <td className="px-4 py-3 text-neutral-500">{new Date(t.createdAt).toLocaleDateString()}</td>
-              <td className="px-4 py-3">
-                <Badge tone={t.status === "approved" ? "good" : t.status === "rejected" ? "bad" : "warn"}>
-                  {t.status === "approved" ? "Approved +$0.10" : t.status === "rejected" ? "Rejected" : "Pending review"}
-                </Badge>
-              </td>
-            </tr>
-          ))}
-          {tasks.length === 0 && (
-            <tr><td colSpan={3}><Empty title="No submissions yet" /></td></tr>
-          )}
-        </Table>
+      <section className="task-list">
+        <h2>My submissions</h2>
+        {tasks.length === 0 ? (
+          <p>No submissions yet.</p>
+        ) : (
+          <table className="task-table">
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Submitted</th>
+                <th>Post URL</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tasks.map((t) => {
+                const meta = statusMeta(t.status);
+                return (
+                  <tr key={t.id}>
+                    <td style={{ textTransform: "capitalize" }}>{t.taskType.replace("_", " ")}</td>
+                    <td className="mono">{new Date(t.createdAt).toLocaleDateString()}</td>
+                    <td>
+                      <a href={t.postUrl} target="_blank" rel="noopener noreferrer">
+                        {t.postUrl.replace(/^https?:\/\//, "").slice(0, 40)}
+                      </a>
+                    </td>
+                    <td>
+                      <span className={`task-status ${meta.cls}`}>
+                        <meta.Icon size={11} />
+                        {meta.label}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </section>
-    </Shell>
+    </div>
   );
 }

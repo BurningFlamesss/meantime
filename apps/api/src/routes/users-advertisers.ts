@@ -5,6 +5,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   PAYOUT_THRESHOLD_USD,
   SOCIAL_TASK_REWARD_USD,
+  INTEREST_IDS,
   campaignInputSchema,
   clickEventSchema,
   minCpiForDuration,
@@ -591,6 +592,15 @@ export async function advertiserRoutes(app: FastifyInstance, ctx: AppContext) {
       .where(and(eq(campaigns.advertiserId, auth.advertiserId), eq(campaigns.status, "active")));
 
     const durationSec = body.durationSec ?? 5;
+    const invalidInterest = body.targetInterestCategories.find(
+      (id) => !INTEREST_IDS.includes(id as (typeof INTEREST_IDS)[number]),
+    );
+    if (invalidInterest) {
+      return reply.code(400).send({ error: "invalid_interest_category", categoryId: invalidInterest });
+    }
+    if (body.startsAt && body.endsAt && body.endsAt <= body.startsAt) {
+      return reply.code(400).send({ error: "invalid_schedule" });
+    }
     const minBid = minCpiForDuration(durationSec);
     if (body.cpiMicro < minBid) {
       return reply.code(400).send({
@@ -636,6 +646,12 @@ export async function advertiserRoutes(app: FastifyInstance, ctx: AppContext) {
         durationSec,
         targetPlatforms: body.targetPlatforms,
         targetGeoClusters: body.targetGeoClusters,
+        targetInterestCategories: body.targetInterestCategories,
+        objective: body.objective ?? null,
+        totalBudgetMicro:
+          body.totalBudgetMicro !== undefined ? BigInt(body.totalBudgetMicro) : null,
+        startsAt: body.startsAt ? new Date(body.startsAt) : null,
+        endsAt: body.endsAt ? new Date(body.endsAt) : null,
         maxPerDayPerUser: body.maxPerDayPerUser,
         cooldownSec: body.cooldownSec,
         moderationDecision: moderation.decision,

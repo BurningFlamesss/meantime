@@ -1,4 +1,4 @@
-import { AD_COPY_LIMITS, PLATFORM_IDS } from "./constants.js";
+import { AD_COPY_LIMITS, PLATFORM_IDS, type PlatformId } from "./constants.js";
 
 export type DisplayMode = "wait_time_only" | "persist_until_5s";
 /**
@@ -67,6 +67,7 @@ export interface LeaseTokenPayload {
   iat: number; // issued at, unix seconds
   exp: number; // expires at, unix seconds
   dur?: number; // duration seconds (2-15)
+  vid?: string; // creative variant id; absent = base creative A
 }
 
 /** What the content script knows at trigger time — never includes prompt text. */
@@ -80,6 +81,10 @@ export interface PohiSignals {
 export interface ImpressionEvent {
   impressionId: string;
   leaseToken: string;
+  /** Stable id for one prompt's waiting session; rotation shares it. */
+  waitingSessionId?: string;
+  /** 0 = first ad of the session, 1 = first rotation, … */
+  rotationIndex?: number;
   platform: string;
   placement: Placement;
   displayMode: DisplayMode;
@@ -177,6 +182,14 @@ export interface CampaignInput {
   targetPlatforms: string[];
   /** Geo clusters the campaign should serve in; empty = worldwide. */
   targetGeoClusters: string[];
+  /** Interest category IDs; empty = no interest restriction. */
+  targetInterestCategories?: string[];
+  objective?: string;
+  totalBudgetMicro?: number;
+  startsAt?: number;
+  endsAt?: number;
+  maxPerDayPerUser?: number;
+  cooldownSec?: number;
 }
 
 export type ModerationDecision = "auto_approved" | "auto_rejected" | "needs_review";
@@ -253,3 +266,246 @@ export interface TrustScoreBreakdown {
 
 export const COPY_LIMITS = AD_COPY_LIMITS;
 export const KNOWN_PLATFORMS = PLATFORM_IDS;
+
+/* ----------------------------- growth surfaces ---------------------------- */
+
+export type InsightSource = "editorial" | "advertiser";
+export type InsightStatus =
+  | "draft"
+  | "needs_review"
+  | "approved"
+  | "published"
+  | "rejected"
+  | "suspended"
+  | "expired";
+
+export interface Insight {
+  id: string;
+  title: string;
+  introduction: string;
+  content: string;
+  categoryId: string;
+  sourceType: InsightSource;
+  advertiserId: string | null;
+  advertiserName?: string | null;
+  destinationUrl: string | null;
+  ctaLabel: string | null;
+  estimatedReadSeconds: number;
+  sourceAttribution: string | null;
+  authorAttribution: string | null;
+  status: InsightStatus;
+  publishedAt: number | null;
+}
+
+export interface InsightPreferences {
+  enabled: boolean;
+  topics: string[];
+  includeSponsored: boolean;
+  maxPerDay: number;
+  discoveryEnabled: boolean;
+}
+
+export interface InsightDelivery {
+  insightId: string;
+  deliveredAt: string;
+  clickedAt: string | null;
+}
+
+export interface UserInterest {
+  categoryId: string;
+  interestType: "declared" | "discovered";
+  confidence: number;
+  source: string | null;
+  dismissedAt: string | null;
+}
+
+export interface RewardMilestoneView {
+  id: string;
+  name: string;
+  requiredVerifiedViews: number;
+  rewardType: "digital" | "physical";
+  rewardDescription: string;
+  status: "active" | "paused" | "retired";
+  verifiedViews: number;
+  remaining: number;
+  progress: number;
+  claimStatus: string | null;
+}
+
+export interface CampaignHourlyPoint {
+  day: string;
+  hour: number;
+  views: number;
+  verifiedViews: number;
+  spendMicro: number;
+}
+
+export interface CampaignForecast {
+  eligible: boolean;
+  reason?: string;
+  sampleViews: number;
+  estimatedDailyViews: { low: number; expected: number; high: number } | null;
+  estimatedDaysOfBudget: number | null;
+}
+
+export interface CreativeRecommendation {
+  id: string;
+  observation: string;
+  recommendation: string;
+  explanation: string;
+  confidence: "low" | "medium" | "high";
+  metric: string;
+}
+
+/* --------------------------- experience surfaces -------------------------- */
+
+/**
+ * Account-level extension preferences edited from the web app. The extension
+ * keeps its own chrome.storage copy; these values are what the web preview and
+ * the popup mirror show. Money stays in micro-dollars on the wire; the UI
+ * converts for display only.
+ */
+export interface ExtensionPreferences {
+  enabled: boolean;
+  mode: "ads" | "insights";
+  placement: Placement;
+  displayMode: DisplayMode;
+  platforms: PlatformId[];
+}
+
+export interface ExperienceReferral {
+  id: string;
+  name: string;
+  /** Verified-view earnings of the referred user, micro-dollars. */
+  verifiedMicro: number;
+  claimed: boolean;
+  joinedAt: number;
+}
+
+export interface ExperienceTransaction {
+  id: string;
+  kind: "referral" | "payout" | "task";
+  amountMicro: number;
+  date: number;
+  method?: PayoutMethod;
+  status?: string;
+}
+
+export interface ExperiencePayout {
+  id: string;
+  amountMicro: number;
+  method: PayoutMethod;
+  status: PayoutStatus;
+  requestedAt: number;
+}
+
+export interface ExperiencePayoutDestination {
+  label: string;
+  holder?: string;
+  bank?: string;
+  last4?: string;
+  address?: string;
+}
+
+export interface ExperienceInsight {
+  id: string;
+  title: string;
+  introduction: string;
+  body: string;
+  topicId: string;
+  /** Display label for the topic. */
+  topic: string;
+  author: string;
+  source: string | null;
+  ctaLabel: string | null;
+  seconds: number;
+  sourceType: InsightSource;
+  likes: number;
+  /** Stable art key used by the insight card. */
+  visual: "ai" | "systems" | "hardware" | "math" | "startup" | "decode";
+}
+
+export interface ExperienceSubmission {
+  id: string;
+  title: string;
+  topic: string;
+  status: InsightStatus;
+  submittedAt: number;
+}
+
+export interface ExperienceEvent {
+  id: string;
+  title: string;
+  kind: "ad" | "insight";
+  status: string;
+  watchedSeconds: number;
+  requiredSeconds: number;
+  amountMicro: number;
+  platform: string;
+  variant: string;
+  country: string;
+  slot: number;
+  at: number;
+}
+
+export interface ExperienceCampaignVariant {
+  id: string;
+  label: string;
+  headline: string;
+  description: string;
+  cta: string;
+}
+
+export interface ExperienceCampaign {
+  id: string;
+  name: string;
+  status: string;
+  variants: ExperienceCampaignVariant[];
+  topics: string[];
+  /** Bid per verified view, micro-dollars. */
+  bidMicro: number;
+  /** Daily budget, micro-dollars. */
+  budgetMicro: number;
+  url: string;
+  durationSeconds: number;
+  countries: string[];
+  createdAt: number;
+}
+
+export interface ExperienceProfile {
+  email: string;
+  displayName: string | null;
+  availableMicro: number;
+  pendingMicro: number;
+  views: number;
+  seconds: number;
+  interests: string[];
+  discovered: { categoryId: string; confidence: number }[];
+  referralCode: string;
+  referralEarnedMicro: number;
+  referrals: ExperienceReferral[];
+  extension: ExtensionPreferences;
+  /** Milestone claims keyed by milestone id. `step` is 1 claimed, 2 approved, 3 fulfilled. */
+  claims: Record<string, { status: string; step: number }>;
+  reads: string[];
+  bookmarks: string[];
+  upvotes: string[];
+  transactions: ExperienceTransaction[];
+  payoutMethod: PayoutMethod;
+  payoutDestinations: Partial<Record<PayoutMethod, ExperiencePayoutDestination>>;
+  payouts: ExperiencePayout[];
+  decisions: number;
+  maxAdDurationSec: number;
+}
+
+export interface ExperienceState {
+  profile: ExperienceProfile;
+  insights: ExperienceInsight[];
+  submissions: ExperienceSubmission[];
+  /** Viewer's own campaigns are empty; advertiser pages load their own list. */
+  campaigns: ExperienceCampaign[];
+  /** Approved creatives available for a preview in the simulator. */
+  previewCampaigns: ExperienceCampaign[];
+  events: ExperienceEvent[];
+}
+

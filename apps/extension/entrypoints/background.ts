@@ -73,6 +73,7 @@ class MeanTimeBackground {
     ad?: PrefetchedAd;
     impressionId?: string;
     leaseToken?: string;
+    insightId?: string;
     platform?: string;
   }): Promise<unknown> {
     switch (msg.type) {
@@ -111,6 +112,31 @@ class MeanTimeBackground {
             method: "POST",
             json: { impressionId: msg.impressionId, leaseToken: msg.leaseToken },
           }).catch(() => undefined);
+        }
+        return null;
+      case "get_insight": {
+        const identity = await storageGet<Identity | null>(STORAGE_KEYS.IDENTITY, null);
+        if (!identity) return null;
+        try {
+          const res = await apiFetch<{ insight: import("@meantime/shared").Insight | null }>(
+            "/me/insights/next",
+          );
+          if (res.insight) {
+            void apiFetch(`/me/insights/${res.insight.id}/delivered`, { method: "POST" }).catch(
+              () => undefined,
+            );
+          }
+          return res;
+        } catch {
+          // Insight fallback fails silent, exactly like an unavailable ad.
+          return null;
+        }
+      }
+      case "insight_click":
+        if (msg.insightId) {
+          void apiFetch(`/me/insights/${msg.insightId}/click`, { method: "POST" }).catch(
+            () => undefined,
+          );
         }
         return null;
       case "flush_now":

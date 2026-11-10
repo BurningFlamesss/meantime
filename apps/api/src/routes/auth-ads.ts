@@ -43,6 +43,7 @@ import { ACCOUNTS, postTransfer } from "../ledger.js";
 import { pacingFor } from "../fraud/cadence.js";
 import { clusterForIp, resolveGeo } from "../geo.js";
 import { checkReferralAllowed } from "../referrals.js";
+import { loadTargetingInterests } from "../interests.js";
 import { logFraud } from "../fraud/trust.js";
 import { rateLimit } from "../rate-limit.js";
 import { sendVerificationEmail } from "../email.js";
@@ -452,8 +453,16 @@ export async function adsRoutes(app: FastifyInstance, ctx: AppContext) {
       // small a window starves the later filtering and returns a short batch.
       .limit(Math.min(200, count * 10));
 
+    const interestIds = await loadTargetingInterests(ctx.db, auth.userId);
     const eligible = rows.filter((c) => {
       if (c.spendDate === today && c.spentTodayMicro >= c.dailyBudgetMicro) return false;
+      if (c.totalBudgetMicro !== null && c.spentTotalMicro >= c.totalBudgetMicro) return false;
+      if (c.startsAt && c.startsAt.getTime() > Date.now()) return false;
+      if (c.endsAt && c.endsAt.getTime() < Date.now()) return false;
+      const interestTargets = (c.targetInterestCategories as string[]) ?? [];
+      if (interestTargets.length > 0 && !interestTargets.some((id) => interestIds.has(id))) {
+        return false;
+      }
       if (body.maxDurationSec && (c.durationSec ?? 5) > body.maxDurationSec) return false;
       if (body.platforms.length > 0) {
         const targets = (c.targetPlatforms as string[]) ?? [];
@@ -547,6 +556,7 @@ export async function adsRoutes(app: FastifyInstance, ctx: AppContext) {
         iat: nowSec,
         exp: nowSec + LEASE.TTL_SECONDS,
         dur: campaign.durationSec ?? 5,
+        vid: pick?.id ?? undefined,
       };
       const leaseToken = await signLeaseToken(payload, ctx.env.LEASE_HMAC_SECRET);
       await ctx.db.insert(adLeases).values({

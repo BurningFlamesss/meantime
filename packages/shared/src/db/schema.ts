@@ -68,6 +68,32 @@ export const referralStatusEnum = pgEnum("referral_status", [
   "void",
 ]);
 export const fraudSeverityEnum = pgEnum("fraud_severity", ["info", "warning", "critical"]);
+export const insightSourceEnum = pgEnum("insight_source", ["editorial", "advertiser"]);
+export const insightStatusEnum = pgEnum("insight_status", [
+  "draft",
+  "needs_review",
+  "approved",
+  "published",
+  "rejected",
+  "suspended",
+  "expired",
+]);
+export const insightReviewTypeEnum = pgEnum("insight_review_type", ["automated", "human"]);
+export const interestTypeEnum = pgEnum("interest_type", ["declared", "discovered"]);
+export const rewardTypeEnum = pgEnum("reward_type", ["digital", "physical"]);
+export const rewardMilestoneStatusEnum = pgEnum("reward_milestone_status", [
+  "active",
+  "paused",
+  "retired",
+]);
+export const rewardClaimStatusEnum = pgEnum("reward_claim_status", [
+  "eligible",
+  "requested",
+  "approved",
+  "fulfilled",
+  "rejected",
+  "cancelled",
+]);
 export const impressionStatusEnum = pgEnum("impression_status", [
   "verified",
   "rejected",
@@ -92,6 +118,18 @@ export const users = pgTable(
     trustScore: integer("trust_score"),
     maxAdDurationSec: integer("max_ad_duration_sec").notNull().default(15),
     isFrozen: boolean("is_frozen").notNull().default(false),
+    /** Preferred payout rail, chosen in the web app. Real enum value, not a demo label. */
+    preferredPayoutMethod: payoutMethodEnum("preferred_payout_method").notNull().default("paypal"),
+    /**
+     * Extension preferences edited from the web app. The extension itself
+     * keeps local chrome.storage settings; these are the account-level
+     * defaults surfaced in the web view of the popup.
+     */
+    extensionEnabled: boolean("extension_enabled").notNull().default(true),
+    extensionMode: text("extension_mode").notNull().default("ads"),
+    extensionPlacement: text("extension_placement").notNull().default("thinking_indicator"),
+    extensionDisplayMode: text("extension_display_mode").notNull().default("persist_until_5s"),
+    extensionPlatforms: jsonb("extension_platforms").$type<string[]>().notNull().default(["openai", "gemini", "grok", "claude", "deepseek"]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -228,6 +266,12 @@ export const campaigns = pgTable(
     targetPlatforms: jsonb("target_platforms").$type<string[]>().notNull().default([]),
     /** Geo clusters to serve in (e.g. ["NA-EAST","EU-WEST"]); empty = worldwide. */
     targetGeoClusters: jsonb("target_geo_clusters").$type<string[]>().notNull().default([]),
+    /** Interest category IDs; empty = no interest restriction. */
+    targetInterestCategories: jsonb("target_interest_categories").$type<string[]>().notNull().default([]),
+    objective: text("objective"),
+    totalBudgetMicro: bigint("total_budget_micro", { mode: "bigint" }),
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
     /** Laya auto-moderation outcome, recorded at creation. */
     moderationDecision: moderationDecisionEnum("moderation_decision"),
     moderationScore: integer("moderation_score"),
@@ -293,6 +337,11 @@ export const referrals = pgTable(
       .notNull()
       .default(sql`0`),
     bonusMicro: bigint("bonus_micro", { mode: "bigint" }).notNull().default(sql`500000`),
+    /** unfunded | reserved | released — explicit funding lifecycle. */
+    fundingStatus: text("funding_status").notNull().default("unfunded"),
+    fundedAt: timestamp("funded_at", { withTimezone: true }),
+    payableAt: timestamp("payable_at", { withTimezone: true }),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
     paidAt: timestamp("paid_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -365,6 +414,10 @@ export const impressions = pgTable(
       .references(() => campaigns.id, { onDelete: "cascade" }),
     /** Which creative variant was served; null = the base (variant A). */
     variantId: uuid("variant_id").references(() => campaignVariants.id, { onDelete: "set null" }),
+    /** Groups every ad served during one prompt's generation. */
+    waitingSessionId: uuid("waiting_session_id"),
+    /** 0 = first ad, 1..3 = rotations within the same waiting session. */
+    rotationIndex: integer("rotation_index").notNull().default(0),
     platform: text("platform").notNull(),
     placement: text("placement").notNull(),
     displayMode: text("display_mode").notNull(),
@@ -454,6 +507,12 @@ export const payoutDestinations = pgTable(
     /** Normalized (lowercased / canonical) destination address or email. */
     addressNormalized: text("address_normalized").notNull(),
     addressDisplay: text("address_display").notNull(),
+    /** Friendly name chosen in payout destination settings. */
+    label: text("label"),
+    /** Bank-rail display fields. Never a full account number. */
+    holder: text("holder"),
+    bank: text("bank"),
+    last4: text("last4"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -525,6 +584,195 @@ export const clickEvents = pgTable(
   ],
 );
 
+/** Editorial or advertiser-contributed educational content. Never an ad. */
+export const insights = pgTable(
+  "insights",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: text("title").notNull(),
+    introduction: text("introduction").notNull(),
+    content: text("content").notNull(),
+    categoryId: text("category_id").notNull(),
+    sourceType: insightSourceEnum("source_type").notNull().default("editorial"),
+    advertiserId: uuid("advertiser_id").references(() => advertisers.id, { onDelete: "set null" }),
+    destinationUrl: text("destination_url"),
+    ctaLabel: text("cta_label"),
+    estimatedReadSeconds: integer("estimated_read_seconds").notNull().default(60),
+    sourceAttribution: text("source_attribution"),
+    authorAttribution: text("author_attribution"),
+    /** Set when a reader submits an insight from the web app (never advertiser). */
+    submittedByUserId: uuid("submitted_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    editorialStatus: insightStatusEnum("editorial_status").notNull().default("draft"),
+    moderationDecision: moderationDecisionEnum("moderation_decision"),
+    moderationScore: integer("moderation_score"),
+    moderationReasons: jsonb("moderation_reasons").$type<string[]>().notNull().default([]),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    lastReviewedAt: timestamp("last_reviewed_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("insights_status_idx").on(t.editorialStatus, t.publishedAt),
+    index("insights_category_idx").on(t.categoryId),
+    index("insights_advertiser_idx").on(t.advertiserId),
+  ],
+);
+
+export const insightPreferences = pgTable("insight_preferences", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  topics: jsonb("topics").$type<string[]>().notNull().default([]),
+  includeSponsored: boolean("include_sponsored").notNull().default(true),
+  maxPerDay: integer("max_per_day").notNull().default(5),
+  discoveryEnabled: boolean("discovery_enabled").notNull().default(true),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const insightDeliveries = pgTable(
+  "insight_deliveries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    insightId: uuid("insight_id")
+      .notNull()
+      .references(() => insights.id, { onDelete: "cascade" }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }).notNull().defaultNow(),
+    clickedAt: timestamp("clicked_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("insight_deliveries_user_idx").on(t.userId, t.deliveredAt),
+    uniqueIndex("insight_deliveries_user_insight_uidx").on(t.userId, t.insightId),
+  ],
+);
+
+export const insightReviews = pgTable(
+  "insight_reviews",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    insightId: uuid("insight_id")
+      .notNull()
+      .references(() => insights.id, { onDelete: "cascade" }),
+    reviewType: insightReviewTypeEnum("review_type").notNull(),
+    reviewerId: text("reviewer_id"),
+    decision: text("decision").notNull(),
+    reason: text("reason"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("insight_reviews_insight_idx").on(t.insightId, t.createdAt)],
+);
+
+/**
+ * Reader reactions on an insight. Distinct from deliveries (which are about
+ * serving) so an upvote never looks like a read, and one user cannot vote
+ * twice on the same insight.
+ */
+export const insightReactions = pgTable(
+  "insight_reactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    insightId: uuid("insight_id")
+      .notNull()
+      .references(() => insights.id, { onDelete: "cascade" }),
+    /** "upvote" | "bookmark" */
+    kind: text("kind").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("insight_reactions_unique").on(t.userId, t.insightId, t.kind),
+    index("insight_reactions_insight_idx").on(t.insightId, t.kind),
+  ],
+);
+
+/** Declared and discovered interests stay separate rows; one is never silently
+ * converted into the other. */
+export const userInterests = pgTable(
+  "user_interests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    categoryId: text("category_id").notNull(),
+    interestType: interestTypeEnum("interest_type").notNull(),
+    confidence: integer("confidence").notNull().default(0),
+    source: text("source"),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("user_interests_unique").on(t.userId, t.categoryId, t.interestType),
+    index("user_interests_user_idx").on(t.userId, t.interestType),
+  ],
+);
+
+export const interestInteractions = pgTable(
+  "interest_interactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    categoryId: text("category_id").notNull(),
+    interactionType: text("interaction_type").notNull(),
+    sourceEntityId: text("source_entity_id"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("interest_interactions_user_idx").on(t.userId, t.occurredAt)],
+);
+
+export const rewardMilestones = pgTable(
+  "reward_milestones",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    requiredVerifiedViews: integer("required_verified_views").notNull(),
+    rewardType: rewardTypeEnum("reward_type").notNull(),
+    rewardDescription: text("reward_description").notNull(),
+    estimatedCostMicro: bigint("estimated_cost_micro", { mode: "bigint" }).notNull().default(sql`0`),
+    bonusMicro: bigint("bonus_micro", { mode: "bigint" }).notNull().default(sql`0`),
+    status: rewardMilestoneStatusEnum("status").notNull().default("paused"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("reward_milestones_name_uidx").on(t.name)],
+);
+
+export const userRewards = pgTable(
+  "user_rewards",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    milestoneId: uuid("milestone_id")
+      .notNull()
+      .references(() => rewardMilestones.id, { onDelete: "cascade" }),
+    claimStatus: rewardClaimStatusEnum("claim_status").notNull().default("eligible"),
+    shippingName: text("shipping_name"),
+    shippingAddress: text("shipping_address"),
+    shippingCountry: text("shipping_country"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    fulfilledAt: timestamp("fulfilled_at", { withTimezone: true }),
+    reviewerNotes: text("reviewer_notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("user_rewards_user_milestone_uidx").on(t.userId, t.milestoneId)],
+);
+
 export type User = typeof users.$inferSelect;
 export type Campaign = typeof campaigns.$inferSelect;
 export type AdLease = typeof adLeases.$inferSelect;
@@ -533,3 +781,4 @@ export type LedgerEntry = typeof ledgerEntries.$inferSelect;
 export type SocialTask = typeof socialTasks.$inferSelect;
 export type PayoutRequest = typeof payoutRequests.$inferSelect;
 export type FraudLog = typeof fraudLogs.$inferSelect;
+export type InsightReaction = typeof insightReactions.$inferSelect;

@@ -16,5 +16,13 @@ export default defineConfig({
       extension_pages:
         "script-src 'self'; object-src 'self'; connect-src 'self' https://api.meantime.example http://localhost:3001",
     },
+    // The /extension depiction page: opened from the popup footer link and
+    // linkable from the web app. Extension pages only — no new permissions.
+    web_accessible_resources: [
+      {
+        resources: ["depiction.html"],
+        matches: ["http://localhost:3000/*", "https://*.meantime.example/*"],
+      },
+    ],
   },
 });

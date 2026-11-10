@@ -1,8 +1,10 @@
 import {
   MIN_VIEWABLE_MS,
   PACING,
+  ROTATION,
   type CloseReason,
   type ImpressionEvent,
+  type Insight,
   type Placement,
   type PohiSignals,
   type PrefetchedAd,
@@ -10,6 +12,7 @@ import {
 import { resolveAdapter } from "../lib/adapters/registry";
 import type { MountTarget, PlatformAdapter } from "../lib/adapters/base";
 import { AdWidget } from "../lib/ad-widget";
+import { InsightWidget } from "../lib/insight-widget";
 import { observeSiteTheme, resolveWidgetTheme } from "../lib/theme";
 import { PohiCollector } from "../lib/pohi";
 import {
@@ -73,6 +76,7 @@ class MeanTimeController {
   private themeCleanup: (() => void) | null = null;
 
   private activeWidget: AdWidget | null = null;
+  private activeInsight: InsightWidget | null = null;
   private activeLease: {
     impressionId: string;
     submittedAt: number;
@@ -80,9 +84,20 @@ class MeanTimeController {
     placement: Placement;
     pohiAtSubmit: Omit<PohiSignals, "aiMutationVerified">;
     closed: boolean;
+    waitingSessionId?: string;
+    rotationIndex: number;
     /** Reason requested while the pointer held the ad open. */
     pendingClose: CloseReason | null;
   } | null = null;
+
+  /** One prompt's waiting session; rotations share it. */
+  private sessionId: string | null = null;
+  private rotationIndex = 0;
+  private sessionStartedAt = 0;
+  private generationActive = false;
+  private rotating = false;
+  private rotationTimer: number | null = null;
+  private lastAdMountedAt = 0;
 
   private generationObserver: MutationObserver | null = null;
   private generationInterval: number | null = null;
@@ -243,6 +258,13 @@ class MeanTimeController {
     };
 
     this.inFlight = true;
+    this.clearRotationTimer();
+    this.activeInsight?.destroy();
+    this.activeInsight = null;
+    this.sessionId = uuidv4();
+    this.rotationIndex = 0;
+    this.sessionStartedAt = Date.now();
+    this.generationActive = true;
 
     // Prompt volume is recorded for telemetry/fraud audits, but the pacing
     // decision uses mounted ads only. Ordinary AI use therefore never spends
@@ -290,81 +312,216 @@ class MeanTimeController {
 
       const ad = await adPromise;
       if (!ad) {
-        console.warn("[MeanTime] No ad available (cache empty, cooldown, or signed out)");
+        console.warn("[MeanTime] No ad available; checking the insight fallback");
+        await this.mountInsightFallback(mountPoint, actualPlacement);
         return;
       }
 
-      const impressionId = uuidv4();
-      const submittedAt = Date.now();
-      const resolvedTheme = resolveWidgetTheme(settings.theme);
-
-      const widget = new AdWidget(
-        ad,
-        {
-          onDismiss: (reason, snoozeMinutes) => {
-            this.finalize(reason);
-            if (reason === "snoozed" && typeof snoozeMinutes === "number") {
-              const until =
-                snoozeMinutes === PAUSE_UNTIL_RESTART
-                  ? PAUSE_UNTIL_RESTART
-                  : snoozeMinutes < 0
-                    ? Number.MAX_SAFE_INTEGER
-                    : Date.now() + snoozeMinutes * 60_000;
-              void saveSettings({ snoozedUntil: until });
-            }
-          },
-          onEarned: () => {
-            console.info(`[MeanTime] ${(ad.durationSec ?? 5)}s view verified and still visible – impression earned!`);
-            this.finalize("earned");
-          },
-          onClickCta: () => {
-            void chrome.runtime
-              .sendMessage({ type: "ad_click", impressionId, leaseToken: ad.leaseToken })
-              .catch(() => undefined);
-          },
-        },
-        resolvedTheme,
-      );
-
-      try {
-        widget.mount(mountPoint, actualPlacement, resolvedTheme, this.adapter.platformId);
-        void this.bumpAdCounter().catch(() => undefined);
-        console.info(
-          "[MeanTime] Ad mounted successfully:",
-          ad.headline,
-          "at",
-          actualPlacement,
-          `(${resolvedTheme} theme)`,
-        );
-      } catch (err) {
-        console.error("[MeanTime] Error mounting ad widget:", err);
-        widget.destroy(false);
-        void chrome.runtime.sendMessage({ type: "return_ad", ad }).catch(() => undefined);
-        return;
-      }
-
-      this.themeCleanup = observeSiteTheme(settings.theme, (theme) => {
-        widget.setTheme(theme);
-      });
-
-      this.activeWidget = widget;
-      this.activeLease = {
-        impressionId,
-        submittedAt,
-        displayMode: settings.displayMode,
-        placement: actualPlacement,
-        pohiAtSubmit,
-        closed: false,
-        pendingClose: null,
-      };
-
-      this.pohi.reset();
-      this.watchReanchor(actualPlacement);
-      this.armWatchdogs(widget);
-      this.watchGeneration(widget, initialAiNode);
+      this.mountAd(ad, mountPoint, actualPlacement, initialAiNode, pohiAtSubmit, 0);
     } finally {
       this.inFlight = false;
     }
+  }
+
+  /** Mount an ad in an already-resolved slot. Also used by rotation. */
+  private mountAd(
+    ad: PrefetchedAd,
+    mountPoint: MountTarget | HTMLElement,
+    actualPlacement: Placement,
+    initialAiNode: HTMLElement | null,
+    pohiAtSubmit: Omit<PohiSignals, "aiMutationVerified">,
+    rotationIndex: number,
+  ): void {
+    const settings = getCachedSettings();
+    const impressionId = uuidv4();
+    const submittedAt = Date.now();
+    const resolvedTheme = resolveWidgetTheme(settings.theme);
+    const widget = new AdWidget(
+      ad,
+      {
+        onDismiss: (reason, snoozeMinutes) => {
+          this.finalize(reason);
+          if (reason === "snoozed" && typeof snoozeMinutes === "number") {
+            const until =
+              snoozeMinutes === PAUSE_UNTIL_RESTART
+                ? PAUSE_UNTIL_RESTART
+                : snoozeMinutes < 0
+                  ? Number.MAX_SAFE_INTEGER
+                  : Date.now() + snoozeMinutes * 60_000;
+            void saveSettings({ snoozedUntil: until });
+          }
+        },
+        onEarned: () => {
+          console.info(
+            `[MeanTime] ${(ad.durationSec ?? 5)}s view verified and still visible – impression earned!`,
+          );
+          // settle() destroys this widget and then schedules a replacement, so
+          // a rotation can never race the previous ad's teardown.
+          this.finalize("earned");
+        },
+        onClickCta: () => {
+          void chrome.runtime
+            .sendMessage({ type: "ad_click", impressionId, leaseToken: ad.leaseToken })
+            .catch(() => undefined);
+        },
+      },
+      resolvedTheme,
+    );
+
+    try {
+      widget.mount(mountPoint, actualPlacement, resolvedTheme, this.adapter.platformId);
+      void this.bumpAdCounter().catch(() => undefined);
+      console.info(
+        "[MeanTime] Ad mounted successfully:",
+        ad.headline,
+        "at",
+        actualPlacement,
+        `(${resolvedTheme} theme, rotation ${rotationIndex})`,
+      );
+    } catch (err) {
+      console.error("[MeanTime] Error mounting ad widget:", err);
+      widget.destroy(false);
+      void chrome.runtime.sendMessage({ type: "return_ad", ad }).catch(() => undefined);
+      this.endSession();
+      return;
+    }
+
+    this.themeCleanup = observeSiteTheme(settings.theme, (theme) => {
+      widget.setTheme(theme);
+    });
+    this.activeWidget = widget;
+    this.lastAdMountedAt = Date.now();
+    this.activeLease = {
+      impressionId,
+      submittedAt,
+      displayMode: settings.displayMode,
+      placement: actualPlacement,
+      pohiAtSubmit,
+      closed: false,
+      waitingSessionId: this.sessionId ?? undefined,
+      rotationIndex,
+      pendingClose: null,
+    };
+    this.pohi.reset();
+    this.watchReanchor(actualPlacement);
+    this.armWatchdogs(widget);
+    this.watchGeneration(widget, initialAiNode);
+  }
+
+  /** Rotation only replaces an earned and settled ad; it never stacks. */
+  /** Wait out the 15s interval (and 15s session age) before replacing. */
+  private scheduleRotation(): void {
+    this.clearRotationTimer();
+    if (!this.canRotate()) {
+      this.endSession();
+      return;
+    }
+    const readyAt = Math.max(
+      this.lastAdMountedAt + ROTATION.INTERVAL_MS,
+      this.sessionStartedAt + ROTATION.MIN_SESSION_AGE_MS,
+    );
+    this.rotationTimer = window.setTimeout(() => {
+      this.rotationTimer = null;
+      if (!this.canRotate()) {
+        this.endSession();
+        return;
+      }
+      void this.rotateAd();
+    }, Math.max(0, readyAt - Date.now()));
+  }
+
+  private clearRotationTimer(): void {
+    if (this.rotationTimer !== null) {
+      clearTimeout(this.rotationTimer);
+      this.rotationTimer = null;
+    }
+  }
+
+  private canRotate(): boolean {
+    if (!this.sessionId || !this.generationActive) return false;
+    if (this.rotationIndex >= ROTATION.MAX_ROTATIONS) return false;
+    if (Date.now() - this.sessionStartedAt >= ROTATION.MAX_SESSION_MS) return false;
+    if (document.hidden || !document.hasFocus()) return false;
+    if (pauseState(getCachedSettings()).paused) return false;
+    // A response that has already completed is not an attention opportunity.
+    const complete = this.adapter.config.generationCompleteSelector;
+    const latest = this.adapter.findLatestAiMessage();
+    if (latest && (latest.matches(complete) || latest.querySelector(complete) !== null)) {
+      return false;
+    }
+    return true;
+  }
+
+  private async rotateAd(): Promise<void> {
+    if (this.rotating || !this.sessionId) return;
+    this.rotating = true;
+    try {
+      const settings = getCachedSettings();
+      const ad = (await chrome.runtime
+        .sendMessage({
+          type: "take_ad",
+          platform: this.adapter.platformId,
+          maxDurationSec: settings.maxAdDurationSec,
+        })
+        .catch(() => null)) as PrefetchedAd | null;
+      if (!ad) {
+        this.endSession();
+        return;
+      }
+      const resolved = await this.waitForMountPoint(settings.placement);
+      if (!resolved || !resolved.target) {
+        void chrome.runtime.sendMessage({ type: "return_ad", ad }).catch(() => undefined);
+        this.endSession();
+        return;
+      }
+      const snap = this.pohi.snapshot(false);
+      this.rotationIndex += 1;
+      this.mountAd(ad, resolved.target, resolved.placement, this.adapter.findLatestAiMessage(), {
+        inputInteractionScore: snap.inputInteractionScore,
+        keystrokeCount: snap.keystrokeCount,
+        trustedPasteSeen: snap.trustedPasteSeen,
+      }, this.rotationIndex);
+    } finally {
+      this.rotating = false;
+    }
+  }
+
+  private async mountInsightFallback(
+    mountPoint: MountTarget | HTMLElement,
+    actualPlacement: Placement,
+  ): Promise<void> {
+    const res = (await chrome.runtime
+      .sendMessage({ type: "get_insight" })
+      .catch(() => null)) as { insight?: Insight | null } | null;
+    const insight = res?.insight;
+    if (!insight) return;
+    const settings = getCachedSettings();
+    const widget = new InsightWidget(
+      insight,
+      {
+        onDismiss: () => undefined,
+        onClickCta: () => {
+          void chrome.runtime
+            .sendMessage({ type: "insight_click", insightId: insight.id })
+            .catch(() => undefined);
+        },
+      },
+      resolveWidgetTheme(settings.theme),
+    );
+    try {
+      widget.mount(mountPoint, actualPlacement, this.adapter.platformId);
+      this.activeInsight = widget;
+    } catch {
+      widget.destroy();
+    }
+  }
+
+  private endSession(): void {
+    this.clearRotationTimer();
+    this.sessionId = null;
+    this.rotationIndex = 0;
+    this.generationActive = false;
+    this.teardownObserver();
   }
 
   /**
@@ -523,6 +680,7 @@ class MeanTimeController {
     // The baseline is the answer that existed at submit, not at mount.
     this.initialAiNode = initialAiNode;
 
+    this.generationActive = true;
     const threadRoot =
       document.querySelector<HTMLElement>(
         "div[data-thread-user-message-navigation-content], .thread-scroll-container, [data-chatgpt-conversation-selection-target], [data-app-shell-focus-area='main'], main",
@@ -542,8 +700,10 @@ class MeanTimeController {
       );
       if (stopBtn) {
         stopSeen = true;
+        this.generationActive = true;
       } else if (stopSeen) {
         // Generation finished!
+        this.generationActive = false;
         this.teardownObserver();
         if (this.activeLease?.displayMode === "wait_time_only" && this.activeWidget) {
           this.finalize("stream_started");
@@ -574,6 +734,7 @@ class MeanTimeController {
 
       const complete = latest ? (latest.matches(completeSelector) || latest.querySelector(completeSelector) !== null) : false;
       if (complete) {
+        this.generationActive = false;
         this.teardownObserver();
         if (this.activeLease?.displayMode === "wait_time_only" && this.activeWidget) {
           this.finalize("stream_started");
@@ -663,6 +824,7 @@ class MeanTimeController {
 
     lease.closed = true;
     lease.pendingClose = null;
+    if (reason !== "earned") this.endSession();
     this.teardownObserver();
     this.clearWatchdogs();
     this.stopWatchingReanchor();
@@ -695,6 +857,8 @@ class MeanTimeController {
     const event: ImpressionEvent = {
       impressionId: lease.impressionId,
       leaseToken,
+      waitingSessionId: lease.waitingSessionId,
+      rotationIndex: lease.rotationIndex,
       platform: this.adapter.platformId,
       placement: lease.placement,
       displayMode: lease.displayMode,
@@ -716,6 +880,11 @@ class MeanTimeController {
     void chrome.runtime
       .sendMessage({ type: "queue_impression", event, campaignId: widget.ad.campaignId })
       .catch(() => undefined);
+
+    if (reason === "earned") {
+      if (this.canRotate()) this.scheduleRotation();
+      else this.endSession();
+    }
   }
 
   /* -------------------------------- pacing ------------------------------- */

@@ -1,7 +1,7 @@
 # MeanTime — Design System
 
 **Status:** Implemented for web + extension  
-**Last updated:** 2026-11-03  
+**Last updated:** 2026-11-09  
 **Related docs:** [PRD.md](./PRD.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [AGENTS.md](./AGENTS.md)
 
 ---
@@ -9,212 +9,199 @@
 ## 1. Design intent
 
 MeanTime is an ad product that must not feel like an ad product. The visual
-language is deliberately quiet: **white surfaces, neutral type, one restrained
-green accent, and almost no decoration.** Colour is reserved for meaning
-(success, warning, error), not for branding flourish.
+language is a **dark, technical instrument**: near-black surfaces, hairline
+borders, mono-spaced eyebrows, and a single emerald accent that reads as a
+signal on a display, not as a brand flourish. The reference design lives in
+`ui/frontend/` and was ported wholesale into `apps/web` (experience pages) and
+the extension popup.
 
 The interface should communicate:
 
-- **Calm** — no gradients, glows, illustrations, or attention-seeking chrome.
-- **Trust** — tabular numbers, explicit statuses, visible controls, no hidden
-  actions.
-- **Craft** — generous spacing, consistent radii, crisp borders, predictable
-  alignment.
-- **Respect** — the user's content is the hero; our UI gets out of the way.
+- **Precision** — mono labels, tabular numbers, hairline rules that read as
+  measurement, not decoration.
+- **Trust** — explicit statuses, visible controls, no hidden actions, no
+  dark-pattern urgency.
+- **Calm** — one accent colour; colour is reserved for meaning (earned, info,
+  warning, error).
+- **Respect** — the user's content is the hero; our UI sits in the wait between
+  prompt and answer.
 
 ### Reference keywords
 
-`editorial`, `quiet utility`, `neutral`, `precise`, `transparent`, `text-first`
+`technical`, `instrument`, `dark`, `hairline`, `mono`, `emerald signal`,
+`editorial`
 
 ### Anti-keywords
 
-`growth-hacked`, `gamified`, `flashy`, `ad-tech`, `neon`, `glassmorphism`,
-`gradient hero`, `confetti`
+`growth-hacked`, `gamified`, `confetti`, `neon gradient soup`, `ad-tech`,
+`glassmorphism cards everywhere`
 
 ---
 
 ## 2. Colour
 
-The web app uses Tailwind's default **neutral** scale as its core palette and a
-single custom accent.
+The ported design defines CSS custom properties in
+`apps/web/src/styles/app.css` (`:root`) and mirrors them in the extension
+popup (`--bg`, `--accent`, …). Tailwind's HSL tokens in
+`apps/web/src/index.css` point at the same hues.
 
 ### 2.1 Core tokens
 
 | Token | Value | Use |
 |---|---|---|
-| `white` | `#ffffff` | Page and card surfaces. |
-| `neutral-50` | `#fafafa` | App background, subtle table hover. |
-| `neutral-100` | `#f5f5f5` | Active nav, neutral badges, progress track. |
-| `neutral-200` | `#e5e5e5` | Borders, dividers, card outlines. |
-| `neutral-300` | `#d4d4d4` | Input borders, outline buttons. |
-| `neutral-400` | `#a3a3a3` | Muted icons, placeholder text, disabled hints. |
-| `neutral-500` | `#737373` | Secondary text, labels, table headers. |
-| `neutral-600` | `#525252` | Body copy on white. |
-| `neutral-700` | `#404040` | Form labels, strong secondary text. |
-| `neutral-900` | `#171717` | Primary text, primary buttons, active nav. |
+| `--line` | `rgba(255,255,255,.08)` | Hairline borders, dividers, panel tops. |
+| `--muted` | `#81818d` | Secondary text. |
+| `--surface` | `#121216` | Panel/card surfaces. |
+| `--soft` | `#a4a4ad` | Softer body text. |
+| body background | `240 10% 4%` (`#0a0a0a`) | App background. |
+| foreground | `240 10% 96%` | Primary text. |
+| card gradient | `linear-gradient(120deg,#151519,#101013)` | Cards and auth surfaces. |
 
-### 2.2 Accent
-
-Defined in `apps/web/tailwind.config.js`:
+### 2.2 Accents
 
 | Token | Value | Use |
 |---|---|---|
-| `accent` | `#0f7a4d` | Success, earned, positive progress, primary highlight. |
-| `accent-soft` | `#e7f4ee` | Success badge background, approved panel background. |
+| `--emerald` | `#10b981` | Earned, primary buttons (ink `#041810`), progress laser, focus ring. |
+| emerald hover | `#34d399` | Hover state for links and primary buttons. |
+| `--cyan` | `#22d3ee` | Insights (educational contributions) only. |
+| `--amber` | `#fbbf24` | Warnings, needs-review, pending. |
+| red | `#f87171` / `#fda4af` | Rejected, errors, destructive. |
 
-> **Rule:** the accent is an accent. It should never fill a page, a large
-> header, or a decorative block. If everything is green, nothing is.
+> **Rule:** the emerald is a signal. It should never fill a page or a large
+> decorative block. Cyan is reserved for the insight surface; do not reuse it
+> for general UI.
 
 ### 2.3 Semantic status
 
-| Meaning | Background | Text | Dot | Where |
-|---|---|---|---|---|
-| Neutral / unknown | `neutral-100` | `neutral-700` | `neutral-400` | Default badges, pending. |
-| Good / earned / approved | `accent-soft` | `accent` | `accent` | Verified, approved, paid. |
-| Warning / review | `amber-100` | `amber-800` | `amber-500` | Needs review, throttled, pending review. |
-| Bad / rejected / error | `red-100` | `red-700` | `red-500` | Rejected, failed, frozen. |
+| Meaning | Treatment | Where |
+|---|---|---|
+| Good / earned / approved | `#34d399` text on `#10b98108` bg, `#10b98140` border | Pills, KPIs, badges. |
+| Warning / review | `#fbbf24` on `#fbbf2408`, `#fbbf2440` border | Pending review, throttled. |
+| Bad / rejected | `#fda4af` on `#f8717108`, `#f8717140` border; error box `#451b23` | Rejected, failed. |
+| Neutral / unknown | `#9a9aa5` on transparent, `#ffffff14` border | Default pills. |
 
-These map to the `Tone` type in `apps/web/src/lib/ui.tsx`:
-`neutral | good | warn | bad`.
+Status is always text (+ optional icon), never colour alone.
 
 ### 2.4 Extension colours
 
-The extension cannot assume the host page is light or dark, so it uses
-**currentColor + translucent greys** instead of fixed brand colours:
+The ad widget lives in a closed Shadow DOM with its own dark surface, and the
+popup uses the same dark palette:
 
-- Container: `rgba(127,127,127,.07)` background,
-  `1px solid rgba(127,127,127,.25)` border.
-- Text: inherits the host page's colour (`color: inherit`).
-- Controls: `rgba(127,127,127,.8)` icons, darkening on hover.
-- Menu: `Canvas` / `CanvasText` system colours.
-- Earned: `#2e9e5b`.
-- Popup: `color-scheme: light dark`, system font stack, `rgba(127,127,127,…)`
-  borders and surfaces.
+- Ad widget container: `#15171af2` background, `1px solid #9ee8cf33` border,
+  10px radius. Headline `#f8f8fa`; body `#93939e`; CTA `#10b981` bg with
+  `#071b13` ink; progress laser `linear-gradient(90deg,#10b981,#22d3ee)` with
+  an emerald glow. Close button: dark circle `#09090b`, `#ffffff26` border.
+- Insight widget (cyan): `#142124` background, `#22d3ee3a` border, `#22d3ee`
+  glyph and link, label "Sponsored insight · MeanTime".
+- Popup: `--bg:#141418`, `--accent:#10b981`, `--accent-soft:#317951`,
+  `--emerald-bright:#d5f7e9`, `--amber:#fbbf24`, `--red:#f87171`;
+  `border: 1px solid #ffffff1d` on the sheet; fixed 340px width.
+- The in-page pause menu keeps system `Canvas`/`CanvasText` colours so it
+  remains legible on any host page.
 
-This keeps the ad legible on both light and dark AI interfaces without
-injecting a foreign brand palette.
+The widget surface is deliberately its own dark "instrument panel" — it must
+be legible on both light and dark AI interfaces without inheriting host
+colours.
 
 ### 2.5 Contrast
 
-- Body text: `neutral-900` on white or `neutral-600` on white.
-- Secondary text: no lighter than `neutral-500` on white for meaningful content.
-- `neutral-400` is for hints/placeholders only, never essential actions.
-- Accent `#0f7a4d` on `#e7f4ee` is the success pairing; do not place accent
-  text on `neutral-100` for small type without checking contrast.
-- Focus rings use `outline-neutral-900` at 2px with offset.
+- Primary text `#f0f0f4` on `#0a0a0a`; secondary `--muted #81818d` for
+  supporting text only.
+- Hints (`#62626d`, `#70707c`) are for micro-labels and footnotes only, never
+  essential actions.
+- Focus: `2px solid #10b981` outline with offset on web; emerald input border
+  `#10b98166` + `3px #10b9810f` ring in forms.
+- Selection: `#10b98155` background.
 
 ---
 
 ## 3. Typography
 
-### 3.1 Family
+### 3.1 Families
 
 ```css
-font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-  Inter, sans-serif;
+body  { font-family: "Inter", sans-serif; font-size: 14px; }
+.mono { font-family: "JetBrains Mono", monospace; font-weight: 450; }
 ```
 
-- No webfont downloads. System UI keeps the app fast and native-feeling.
-- `font-feature-settings: "ss01", "cv11"` is enabled globally (Inter-friendly
-  stylistic alternates where available).
-- Antialiasing is enabled on `html`; the body uses `antialiased`.
+- Inter is loaded from Google Fonts with weights 400–750 (the reference uses
+  450/500/550/650 steps).
+- JetBrains Mono is the accent face: eyebrows, KPI footnotes, technical
+  labels, table headers, tabular money.
+- The extension popup uses the same stacks (bundled system fallback; MV3 CSP
+  forbids remote fonts, so the popup relies on locally installed/system
+  fallbacks).
 
 ### 3.2 Scale
 
-| Role | Classes | Notes |
+| Role | Spec | Notes |
 |---|---|---|
-| Page title | `text-xl font-semibold tracking-tight` | `PageHeader`. |
-| Hero | `text-4xl sm:text-5xl font-semibold leading-tight tracking-tight` | Landing only. |
-| Section title | `text-sm font-semibold` | Campaigns, transparency log, etc. |
-| Stat value | `text-2xl font-semibold tracking-tight tabular` | `Stat` component. |
-| Large balance | `text-3xl font-semibold tracking-tight tabular` | Payouts page. |
-| Body | `text-sm` (14px) or `text-base` | Default UI text is 14px. |
-| Supporting | `text-[13px] text-neutral-500` | Stat labels. |
-| Hint / caption | `text-xs text-neutral-400` | Thresholds, footnotes. |
-| Table header | `text-xs uppercase tracking-wide text-neutral-500` | `Table` component. |
-| Badge | `text-xs font-medium` | With a 1.5px status dot. |
+| Hero | `67px`, weight 650, `#27dca2` highlight span | Landing only. |
+| Page title | `32px`, weight 550 | `.page-heading h1`, `.doc-page h1`. |
+| Card/auth title | `19px`, weight 550 | `.auth-card h1`, `.verify-card h1`. |
+| Section title | `14–15px`, weight 500–550 | `.panel-header h2`, `.doc-section h2`. |
+| Body | `12px` (utility pages) – `14px` (app default) | |
+| Eyebrow | `9px`, weight 500–600, `#85858f`, `.08em` tracking | `.eyebrow`, `.auth-label`. |
+| Mono micro | `7–8px`, uppercase, `.08em` tracking | `.technical-label`, table headers. |
 
 ### 3.3 Rules
 
-- Use **sentence case** for headings, labels, and buttons.
-- Use **tabular numerals** (`.tabular` / `font-variant-numeric: tabular-nums`)
-  for money, durations, counts, and percentages.
-- Do not use all-caps for sentences; only for compact table headers and
-  micro-labels.
-- Maximum body line length ~65–75 characters; the landing hero is constrained
-  to `max-w-xl`/`max-w-3xl`.
-- Do not use font weights below 400 or above 600. Semibold is the strongest.
+- Sentence case for headings, labels, and buttons.
+- Tabular/mono numerals for money, durations, counts, percentages.
+- All-caps only for micro-labels and table headers.
+- Do not use weights above 750 or below 400.
 
 ---
 
 ## 4. Spacing and layout
 
-### 4.1 Base scale
-
-Tailwind's 4px base scale. Common steps:
-
-| Step | px | Use |
-|---|---|---|
-| `1` | 4 | Icon gaps, tiny offsets. |
-| `1.5` | 6 | Label-to-input, badge padding. |
-| `2` | 8 | Button icon gap, compact stacks. |
-| `3` | 12 | Form field stacks, table cell vertical rhythm. |
-| `4` | 16 | Default gap between related elements. |
-| `5` | 20 | Card padding (`card-pad`). |
-| `6` | 24 | Section gaps, page header bottom margin. |
-| `8` | 32 | Major section separation, page padding. |
-| `12` | 48 | Empty-state padding. |
-| `16` | 64 | Landing section padding. |
-| `24` | 96 | Hero top padding. |
-
-### 4.2 Page shell
+### 4.1 Page shell
 
 ```
-max-width: 6xl (72rem / 1152px)
-horizontal padding: 24px (px-6)
-header height: 56px (h-14)
-main padding: 32px top/bottom (py-8)
-app background: neutral-50
+max-width: 1320px (.page-container / .nav-inner)
+page padding: 40px horizontal, 40px–55px vertical
+navbar height: 80px, hairline bottom border, #09090bf2 background
 ```
 
-The header is `sticky top-0 z-20`, white/80 with `backdrop-blur`, and a
-`neutral-200` bottom border. Navigation items are 14px medium; active items get
-`bg-neutral-100 text-neutral-900`, inactive `text-neutral-500` with a hover to
-`neutral-900`.
+- Utility/doc pages use a narrower 840px column (`.doc-page`,
+  `.task-layout`); auth cards are 380px.
+- Panels separate with `border-top: 1px solid var(--line)` and generous
+  padding, not nested boxes.
 
-### 4.3 Grids
+### 4.2 Grids
 
-- Dashboard stats: `grid-cols-2 lg:grid-cols-4` with `gap-4`.
-- Advertiser portal: `lg:grid-cols-5`, form spans 2, list/analytics span 3.
-- Referral stats: `grid-cols-2 sm:grid-cols-4`.
-- Analytics: `grid-cols-2 sm:grid-cols-4`.
-- Forms: single column, `space-y-4`; paired fields use `grid-cols-2 gap-3`.
+- KPI row: `repeat(4, minmax(0,1fr))`, 16px gap.
+- Analytics: `1.8fr / 1fr` two-column split.
+- Payout: `1.1fr / 1fr` with a vertical hairline divider.
+- Referrals: `1fr / 1fr` intro + `repeat(3, minmax(0,1fr))` stats.
+- Task form: `1fr 1fr` rows, collapsing to one column under 650px.
 
-### 4.4 Responsive behaviour
+### 4.3 Responsive behaviour
 
-- Mobile-first; the shell is usable at 360px.
-- Tables are allowed to scroll horizontally on small screens rather than
-  collapsing into cards (v0.1 simplification).
-- The landing hero uses `text-4xl` on mobile and `sm:text-5xl`.
-- Nav remains horizontal; no mobile drawer yet.
+- Mobile-first; usable at 360px.
+- Tables scroll horizontally rather than collapsing.
+- The navbar collapses to the essentials; no mobile drawer.
 
 ---
 
 ## 5. Shape, borders, and elevation
 
-| Element | Radius | Border | Shadow |
+| Element | Radius | Border | Shadow / glow |
 |---|---|---|---|
-| Card | `rounded-xl` (12px) | `1px neutral-200` | none |
-| Button / input | `rounded-lg` (8px) | 1px (input/outline) | none |
-| Badge | `rounded-full` | none | none |
-| Status dot | `rounded-full` | none | none |
-| Progress track | `rounded-full` | none | none |
-| Extension widget | `10px` | `1px rgba(127,127,127,.25)` | none |
-| Extension menu | `8px` | `1px rgba(127,127,127,.35)` | `0 6px 24px rgba(0,0,0,.25)` |
+| Card / auth card | `8px` | `1px var(--line)` | none |
+| Buttons | `5px` | transparent (primary) / `#ffffff10` (secondary) | inset highlight on primary |
+| Inputs | `4px` | `1px #ffffff12` | focus ring `#10b9810f` |
+| KPI card | `8px` | `1px var(--line)` | none |
+| Status pill | `99px` | semantic 40-alpha | none |
+| Ad widget | `10px` | `1px #9ee8cf33` | large soft drop shadow |
+| Insight widget | `10px` | `1px #22d3ee3a` | none |
+| Popup sheet | `8px` | `1px #ffffff1d` | medium drop shadow |
+| Popup radio tiles | `6px` | `#ffffff1a`; checked `#10b98177` | none |
 
-**No drop shadows on cards.** A card is a border and a radius. The only shadow
-in the system is the extension's small popover menu, where elevation conveys
-layering over host content.
+Cards use a subtle gradient (`#151519 → #101013`) instead of flat fills.
+Shadows exist only where a surface floats over foreign content (widget over a
+host page, popup over the browser UI). Web cards are borders + gradients, not
+shadows.
 
 ---
 
@@ -222,146 +209,99 @@ layering over host content.
 
 ### 6.1 Buttons
 
-Defined in `apps/web/src/index.css` as `@layer components`.
+Defined in `apps/web/src/styles/app.css` (`.button` family) and reused by the
+utility pages in `apps/web/src/index.css`.
 
 | Class | Appearance | Use |
 |---|---|---|
-| `.btn-primary` | `bg-neutral-900 text-white hover:bg-neutral-700` | Main action, once per view. |
-| `.btn-outline` | Border `neutral-300`, white bg, hover `neutral-50` | Secondary action. |
-| `.btn-ghost` | No border, `neutral-600`, hover `neutral-100` | Tertiary/inline action. |
-| `.btn` | Shared base | Never used alone in markup. |
+| `.button.primary` | `#10b981` bg, `#041810` ink, inset top highlight, hover `#34d399` | Main action, once per view. |
+| `.button.secondary` | `#19191f` bg, `#ffffff10` border, hover `#23232a` | Secondary action. |
+| `.button.text-button` | Bare text, hover to `#fff` | Tertiary/inline. |
+| `.button.danger` | `#451b23` bg, `#fda4af` text | Destructive. |
+| `.button.small` | 8px/12px padding, 11px | Table/compact actions. |
 
-Shared behaviour:
-
-- `inline-flex items-center justify-center gap-2`
-- `px-4 py-2 text-sm font-medium`
-- `rounded-lg`
-- `transition-colors`
-- `focus-visible:outline-2 outline-offset-2 outline-neutral-900`
-- `disabled:pointer-events-none disabled:opacity-50`
-
-Large CTAs add `px-5 py-2.5`. Small/table actions use `text-xs`.
-
-**Rules**
-
-- One primary button per card/section.
-- Destructive actions are not styled as primary until a confirmation pattern
-  exists.
-- Loading labels change in place ("Submitting…", "Uploading…") and disable the
-  button.
+Shared: inline-flex, 6–9px gap, `12px 18px` padding, 5px radius,
+`translateY(-1px)` on hover. Loading labels change in place ("Sending…",
+"Uploading…") and the button disables.
 
 ### 6.2 Inputs and selects
 
 ```css
-.input {
-  width: 100%;
-  border-radius: 8px;
-  border: 1px solid neutral-300;
-  background: white;
-  padding: 8px 12px;
-  font-size: 14px;
-  color: neutral-900;
+.auth-input, .task-form select, .task-form input[type="url"] {
+  padding: 12px;
+  background: #131b17;
+  border: 1px solid #ffffff12;
+  border-radius: 4px;
+  color: #c8d8ce;
 }
-.input::placeholder { color: neutral-400; }
-.input:focus { border-color: neutral-900; ring-1 neutral-900; }
+:focus { border-color: #10b98166; box-shadow: 0 0 0 3px #10b9810f; }
 ```
 
-- Always pair with `.label` (`text-sm font-medium text-neutral-700`, 6px below).
-- Required fields use the native `required` attribute.
-- Character counters sit in the label as `(n/max)` in `neutral-400`.
-- File inputs use a styled `file:` button (`neutral-100` → `neutral-200`).
-- Selects reuse `.input` with no custom chevron in v0.1.
+- Labels are `.auth-label` micro-eyebrows (9px uppercase, `#85858f`).
+- Placeholders `#5d7267`; required fields use the native `required`.
+- File inputs are hidden behind a `.task-file` drop-line (dashed border,
+  hover emerald) that shows the chosen filename.
 
-### 6.3 Cards
+### 6.3 Cards and panels
 
-```css
-.card      { rounded-xl border neutral-200 bg-white }
-.card-pad  { card + p-5 }
-```
+- `.kpi-card`, `.proof-card`, `.auth-card`, `.task-form`, `.verify-card`:
+  1px `var(--line)` border, 8px radius, `#151519→#101013` gradient, generous
+  padding (20–30px).
+- `.panel`: no box — a `border-top` hairline plus padding. Hierarchy inside a
+  panel comes from headings and spacing, not nested boxes.
 
-- Cards group one idea: a stat, a form, a table, a campaign.
-- No nested cards. If you need hierarchy inside a card, use a heading and
-  spacing, not another bordered box.
-- Tables are cards with `overflow-hidden` so the header/rows share the radius.
+### 6.4 Status pills
 
-### 6.4 Badges
+`.task-status` / dashboard pills: `inline-flex`, 10px text, `99px` radius,
+semantic border/background (see §2.3). Always text (with an icon), never a
+bare colour dot.
 
-```tsx
-<Badge tone="good">Verified</Badge>
-```
+### 6.5 KPI cards
 
-- `inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium`
-- Always includes a 1.5px status dot.
-- Label is short: "Verified", "Early close", "Pending review", "Approved",
-  "Rejected", "Auto-approved".
-- Never use a badge as a button.
-
-### 6.5 Stats
-
-```tsx
-<Stat label="Available" value="$4.20" hint="..." />
-```
-
-- Card padding 20px.
-- Label: 13px `neutral-500`.
-- Value: 24px semibold, tracking-tight, tabular.
-- Optional hint: 12px `neutral-400`.
-- Values must not wrap awkwardly; money uses 2 or 4 decimals consistently per
-  context.
+`.kpi-card`: eyebrow-ish top row (`10px #92929e`), value `28px` `#f2f2f6`,
+footnote `9px` mono with icon; optional sparkline/ring/segments floated
+bottom-right. Money is mono/tabular.
 
 ### 6.6 Tables
 
-- Container: `card overflow-hidden`.
-- Header row: bottom border, 12px uppercase tracking-wide `neutral-500`.
-- Cells: `px-4 py-3`, 14px.
-- Rows: dividers `neutral-100`; hover `neutral-50` for interactive rows.
-- Numeric columns: tabular, right-aligned where the column is a value.
-- Truncate long ad headlines with `max-w-[220px] truncate` and a `title` tooltip
-  is a planned improvement.
-- Empty state: a full-width row with the `Empty` component (title + optional
-  hint), 48px vertical padding.
+- `.task-table`: hairline top border, mono 8px uppercase headers (`#70707c`),
+  12px `#b4b4bf` cells with `#ffffff08` row dividers.
+- Links inside tables are `#34d399` → `#10b981` on hover.
+- Empty states are a plain muted paragraph ("No submissions yet."), not a
+  boxed illustration.
 
-### 6.7 Empty states
+### 6.7 Empty and loading states
 
-- Centered, 12px vertical padding (48px).
-- Title: 14px medium `neutral-600`.
-- Hint: 14px `neutral-400`.
-- No illustrations, no emoji, no big empty-box graphics.
-- Copy should tell the user the next action: "Install the extension and send a
-  prompt to any supported AI."
+- Empty: centered `.empty-state` (min 200px, emerald icon, short copy naming
+  the next action) or a single muted line.
+- Loading: em dash (`—`) placeholders; `.spin` (1s linear) for explicit
+  spinners. Errors are inline text, never toasts.
 
 ### 6.8 Progress
 
-- Track: 6px tall, `rounded-full`, `bg-neutral-100`.
-- Fill: `bg-accent`, width = `min(100, available / threshold * 100)%`,
-  `transition-all`.
-- Label below: current amount in medium `neutral-700`, threshold in
-  `neutral-400`.
-- The extension widget has its own 4px progress bar in `currentColor` at 70%
-  opacity.
+- Dashboard: ring/donut components and segment bars with emerald fills.
+- Ad widget: 2px laser bar `linear-gradient(90deg,#10b981,#22d3ee)` with an
+  emerald glow, width driven by `requestAnimationFrame` while viewable.
+- Popup: 3px vault fill bar in emerald.
 
 ### 6.9 Navigation
 
-- Brand: 24px square, `rounded-md`, `bg-neutral-900`, white lowercase "m",
-  15px semibold wordmark.
-- Nav links: 14px medium, 6px/12px padding, `rounded-md`.
-- Active: `bg-neutral-100 text-neutral-900`.
-- Inactive: `text-neutral-500 hover:text-neutral-900`.
-- The landing page uses its own top bar with "Sign in" (ghost) and "Get
-  started" (primary).
+- 80px navbar, brand at left (rotated emerald mark + wordmark), centre nav
+  links (12px `#a3a3ac`, active white with 2px emerald underline), right side
+  wallet balance + avatar dropdown.
+- Footer: hairline top border, 10px mono notes.
 
 ### 6.10 Moderation feedback panel
 
-Used in the advertiser portal after campaign or variant submission:
+Advertiser portal decisions keep semantic colour + text:
 
-| Decision | Container | Text |
-|---|---|---|
-| `auto_approved` | `border-accent/30 bg-accent-soft text-accent` | "Auto-approved by Laya" + score. |
-| `needs_review` | `border-amber-300 bg-amber-50 text-amber-800` | "Sent to review by Laya" + score. |
-| `auto_rejected` | `border-red-300 bg-red-50 text-red-700` | "Auto-rejected by Laya" + score. |
+| Decision | Treatment |
+|---|---|
+| `auto_approved` | Emerald: "Auto-approved by Laya" + score. |
+| `needs_review` | Amber: "Sent to review by Laya" + score. |
+| `auto_rejected` | Red: "Auto-rejected by Laya" + score. |
 
-Reasons are shown as a comma-joined 12px line at 80% opacity. The score is
-tabular and right-aligned.
+Reasons as a comma-joined small line; score tabular, right-aligned.
 
 ### 6.11 Extension ad widget
 
@@ -371,75 +311,75 @@ Shadow DOM.
 Structure:
 
 ```
-[Ad · MeanTime] [headline / body] [progress] [✓ Earned] [CTA] [⏸ ×]
+[Ad · MeanTime] [headline / body] [progress laser] [Earned] [CTA] [⏸ ×]
 ```
 
-- Container: flex row, 10px gap, 8px/12px padding, 10px radius, translucent grey.
-- Badge: 10px uppercase, letter-spaced, bordered, `rgba(127,127,127,.35)`.
-- Headline: 13px semibold, single line, ellipsis.
-- Body: 13px, 2-line clamp at 85% opacity.
-- Progress: 42px × 4px, `currentColor` at 70%.
-- Earned: 11px semibold `#2e9e5b`, hidden until the threshold.
-- CTA: 12px semibold, bordered, hover translucent.
-- Controls: 13px icon buttons (⏸, ×), hover translucent; the pause menu opens
-  below with four options.
-- Max width: 640px; margin 6px 0.
-- Fade-out: 450ms opacity + 4px translate, then removal.
+- Container: `#15171af2` background, `1px #9ee8cf33` border, 10px radius,
+  large soft shadow, max-width 640px, 6px vertical margin.
+- Label badge: mono uppercase "Ad · MeanTime" with a dot, bordered.
+- Headline: 14px/600 `#f8f8fa`, single line, ellipsis.
+- Body: 12px `#93939e`, single line, ellipsis.
+- CTA: `#10b981` bg, `#071b13` ink, 5px radius; hover `#34d399`.
+- Progress laser: 2px emerald→cyan gradient at the bottom edge.
+- Controls: pause (⏸) and close (×) icon buttons; the pause menu opens below
+  with the four options.
+- Fade-out: 450ms opacity + translate, then removal.
 
 **Hard rules**
 
 - Never cover the composer or the user's prompt text.
-- Never shift layout: mount in the existing action/footer slot where possible.
-- Always show the "Ad · MeanTime" label.
-- Always show close and pause controls.
-- No auto-playing media, no sound, no hover-expanding creative.
+- Never shift layout: mount in the existing action/footer slot.
+- Always show the "Ad · MeanTime" label; always show pause + close.
+- Ad copy via `textContent` only. One ad per tab.
 
 ### 6.12 Popup
 
-- Fixed 340px width, 16px padding, 13px base text.
-- `color-scheme: light dark`; uses system colours and translucent greys.
-- Enable toggle: 36×20px pill, green `#2e9e5b` when on.
-- Display-mode fieldset: two radio cards with title + explanatory copy; the
-  strict mode carries an amber warning note.
-- Placement select: full width, 7px/9px padding, 7px radius.
-- Stats row: three equal cards (earned, ads cached, pending sync).
-- Primary action: full-width "Open earnings dashboard" button.
+- Fixed 340px width, dark `#141418` sheet with `1px #ffffff1d` border, 8px
+  radius, mono brand row (mark + MEANTIME + version), 12px base text.
+- Enable toggle: pill switch, emerald `#10b981` when on, with a POWER label
+  and state text.
+- Display mode (standard/strict) and placement (inline/bottom-right): radio
+  tiles selected with `:has(input:checked)` — emerald border `#10b98177`,
+  `#10b98106` tint.
+- Settings section (paused-until state, pause presets 5/10/15/60/restart/
+  indefinitely) flips in from the toggle button; overview flips back.
+- Stats: earned (`.toFixed(3)` mono), ads cached, pending sync.
+- Primary action: full-width "Open earnings dashboard" emerald button.
+- All state flows through `lib/storage.ts` (`STORAGE_KEYS`); the service
+  worker may be suspended at any time.
 
 ---
 
 ## 7. Motion
 
-- Default transition: `transition-colors` for interactive states.
-- Progress fill: `transition-all` for the dashboard; the extension progress bar
-  updates via `requestAnimationFrame` only while the ad is actively viewable.
-- Widget entrance/exit: 450ms opacity/translate fade.
-- Earned confirmation: badge appears; widget fades after 700ms in earned mode.
-- No looping animations, parallax, confetti, skeletons, or scroll-triggered
-  effects in v0.1.
-- Respect the spirit of `prefers-reduced-motion`: the product works without
-  animation; the only essential state change is the earned badge/progress.
+- Default transitions: `background-color`/`color`/`border-color` at `.2s`.
+- Page/container entrance: `rise` keyframe (opacity + 14px translate, .45s).
+- Progress: `transition-all` on web; the widget laser updates via
+  `requestAnimationFrame` only while viewable.
+- Spinner: `.spin` 1s linear infinite.
+- The reference has ambient loops (`flicker`, `energy` on the landing hero,
+  `spin` on the vault orbit) — kept only on the landing page; do not add
+  looping motion to utility pages.
+- Respect `prefers-reduced-motion`: the product works without animation.
 
 ---
 
 ## 8. Accessibility
 
-- All interactive elements are native `<button>`, `<a>`, `<input>`, `<select>`,
-  or `<textarea>`.
-- Visible focus: 2px `neutral-900` outline with 2px offset on web buttons; the
-  `.input` focus ring uses border + ring.
-- Buttons that only contain an icon (extension ⏸/×) have a `title` and should
-  gain `aria-label` before public release.
-- Status is never conveyed by colour alone: badges include text + dot.
+- All interactive elements are native `<button>`, `<a>`, `<input>`,
+  `<select>`, or `<textarea>`.
+- Visible focus: `2px solid #10b981` outline on web buttons/links/inputs;
+  form focus uses border + ring.
+- Icon-only buttons (widget ⏸/×) have `title`; `aria-label` before public
+  release.
+- Status is never conveyed by colour alone: pills include text (+ icon).
 - Tables use real `<thead>`/`<tbody>`/`<th>` semantics.
 - Form fields are labelled in visible text; placeholders are examples, not
   labels.
-- Minimum target size: 32px for icon controls, 36px for buttons.
-- The ad label is textual, not an icon-only disclosure.
-- The progress bar is decorative; eligibility is also stated in the dashboard.
+- Minimum target size: 32px for icon controls.
+- The ad label is textual, not icon-only.
 - The extension menu is keyboard-focusable buttons; a full focus trap is a
   planned improvement.
-- The dashboard should add `aria-live` to load/error messages and the earnings
-  confirmation in a future pass.
 
 ---
 
@@ -460,16 +400,13 @@ Structure:
 | "Oops! Something went wrong :(" | "Failed to load: <reason>" |
 | "Click here to withdraw now!!!" | "Request payout" |
 | "Free money" | "Earn $0.10 per approved task" |
-| "No ads!" (when there are ads) | "Text-only, wait-time ads you control" |
 | "Submit" (vague) | "Submit for review", "Create campaign" |
 
-- Sentence case for buttons (`Request payout`, `Create campaign`).
-- Use "ad" openly; never disguise sponsored content as editorial.
-- Use "pending", "verified", "approved", "rejected", "frozen" consistently with
-  API status values.
-- Money: `$0.0040` when precision matters, `$4.20` for balances. Durations:
-  `5.0s` via `formatMs`.
-- Dates use the browser locale via `toLocaleString`/`toLocaleDateString`.
+- Sentence case for buttons.
+- Use "ad" openly; sponsored insights carry "Sponsored insight · MeanTime".
+- Money: `$0.0040` when precision matters, `$4.20` for balances, `$0.123`
+  (3dp) for popup vault. Durations: `5.0s`.
+- Dates use the browser locale.
 
 ---
 
@@ -477,30 +414,37 @@ Structure:
 
 ### CSS architecture
 
-- Tailwind utility classes in JSX.
-- Repeated primitives live in `src/index.css` under `@layer components`
-  (`.btn`, `.card`, `.input`, `.badge`, `.dot`).
-- Design tokens live in `tailwind.config.js` (font family, accent).
-- No CSS modules, styled-components, or inline style objects except dynamic
-  values (progress width).
-- Use `neutral-*` first; introduce a custom colour only for a semantic role.
+- The ported reference stylesheets live in `apps/web/src/styles/`
+  (`app.css`, `pages.css`, `responsive.css`, `refresh.css`, `workflow.css`)
+  and are imported by `__root.tsx`.
+- `apps/web/src/index.css` keeps the Tailwind layers + the production-only
+  surfaces with no reference counterpart: `.studio-auth` (advertiser
+  credential gate), `.auth-*` (sign-in/up), `.doc-*` (privacy/terms/
+  resources), `.task-*` (task center), `.verify-*` (verify-email).
+- Tailwind utility classes remain available for one-off layout tweaks
+  (flex/grid/gap).
+- No CSS modules, styled-components; inline styles only for dynamic values
+  (progress width, per-row tints).
 
 ### Component conventions
 
-- Small presentational components in `src/lib/ui.tsx`.
-- Page-level composition in `src/routes/*.tsx`.
-- State is local `useState`/`useEffect` for v0.1; no global store.
-- Loading placeholders are em dashes (`—`), not spinners.
-- Errors are inline text (`text-sm text-red-600`), not toasts (no toast system).
-- Buttons disable during async work and change their label.
+- Ported page components live in `apps/web/src/experience/pages/`;
+  shared chrome in `apps/web/src/experience/components/` (`Layout`,
+  `Brand`, `Nav`) and `apps/web/src/experience/ui/` (Radix-based dropdown,
+  dialog, sheet using `cn` from `apps/web/src/lib/utils.ts`).
+- Route files (`src/routes/*.tsx`) are thin: they import a page component or
+  render one of the utility patterns directly.
+- Loading placeholders are em dashes (`—`); errors are inline text; buttons
+  disable during async work and change their label.
 
 ### Extension conventions
 
-- Widget styles are a single CSS string inside the Shadow DOM.
+- Widget styles are single CSS strings inside a closed Shadow DOM.
 - Never rely on host page CSS variables or class names.
-- Use `currentColor` and system Canvas colours for dark-mode compatibility.
-- Keep the runtime dependency-free (no React in content scripts).
-- Prefer `textContent` over `innerHTML` for ad copy.
+- The content script stays runtime-dependency-free (no React).
+- Prefer `textContent` over `innerHTML` for all ad/insight copy.
+- No remote fonts or remote images (MV3 CSP); brand assets are bundled from
+  `apps/extension/public/`.
 
 ---
 
@@ -508,15 +452,16 @@ Structure:
 
 | Do | Don't |
 |---|---|
-| Use one accent colour for success/earned. | Colour every card or heading green. |
-| Use borders and spacing to group content. | Add drop shadows or gradients to cards. |
-| Show precise money with tabular numerals. | Use proportional digits that jitter. |
+| Use emerald for earned/primary. | Colour every card or heading green. |
+| Use hairline borders and gradients to group content. | Add drop shadows to web cards. |
+| Show precise money in mono/tabular digits. | Use proportional digits that jitter. |
 | Keep the ad small and dismissible. | Cover the prompt or block the send button. |
 | Show a clear "Ad · MeanTime" label. | Hide sponsorship or make it look native. |
-| Explain a rejected campaign with the score and reasons. | Show a generic "Error" with no next step. |
-| Use sentence case and plain verbs. | Use ALL CAPS, exclamation marks, or urgency. |
+| Explain a rejected campaign with score and reasons. | Show a generic "Error" with no next step. |
+| Use sentence case and plain verbs. | Use ALL CAPS sentences, exclamation marks, urgency. |
 | Let the user pause indefinitely. | Re-prompt repeatedly after a dismiss. |
 | Fail silent when an ad cannot be mounted. | Show a broken/empty ad container. |
+| Reserve cyan for sponsored insights. | Use cyan for general UI accents. |
 
 ---
 
@@ -524,11 +469,18 @@ Structure:
 
 | Concern | File |
 |---|---|
-| Global base + component classes | `apps/web/src/index.css` |
-| Tailwind tokens (font, accent) | `apps/web/tailwind.config.js` |
-| Primitives (`Stat`, `Badge`, `Empty`, `Table`) | `apps/web/src/lib/ui.tsx` |
-| Shell + nav + page header | `apps/web/src/lib/shell.tsx` |
-| Money/duration formatting | `apps/web/src/lib/format.ts` |
-| Extension widget CSS + DOM | `apps/extension/lib/ad-widget.ts` |
+| Global base + utility-page classes | `apps/web/src/index.css` |
+| Ported reference stylesheets | `apps/web/src/styles/*.css` |
+| Tailwind tokens (HSL palette) | `apps/web/tailwind.config.js` |
+| Shared chrome + nav | `apps/web/src/experience/components/Layout.tsx` |
+| Ported page components | `apps/web/src/experience/pages/*.tsx` |
+| `cn` class merge helper | `apps/web/src/lib/utils.ts` |
+| API client + token storage | `apps/web/src/lib/api.ts` |
+| Auth form (sign-in/up) | `apps/web/src/lib/auth-form.tsx` |
+| Ad widget CSS + DOM | `apps/extension/lib/ad-widget.ts` |
+| Insight widget CSS + DOM | `apps/extension/lib/insight-widget.ts` |
 | Popup markup + CSS | `apps/extension/entrypoints/popup/index.html` |
 | Popup logic | `apps/extension/entrypoints/popup/main.ts` |
+
+> Note: the pre-port light design's `lib/shell.tsx`, `lib/ui.tsx`, and
+> `lib/format.ts` were removed after the port left them with no importers.

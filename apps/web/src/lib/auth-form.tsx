@@ -1,6 +1,8 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { ApiError, api, setToken } from "./api";
+import { Logo } from "../experience/components/Brand";
 
 interface AuthResponse {
   accessToken: string;
@@ -62,93 +64,84 @@ export function AuthForm({
   }
 
   return (
-    <main className="min-h-screen bg-neutral-50">
-      <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-12">
-        <Link to="/" className="flex items-center gap-2">
-          <span className="grid h-6 w-6 place-items-center rounded-md bg-neutral-900 text-[11px] font-bold text-white">
-            m
-          </span>
-          <span className="text-[15px] font-semibold tracking-tight">MeanTime</span>
-        </Link>
-
-        <div className="card-pad mt-6">
-          <h1 className="text-xl font-semibold tracking-tight text-neutral-900">
-            {registering ? "Create your account" : "Welcome back"}
-          </h1>
-          <p className="mt-1 text-sm text-neutral-500">
-            {registering
-              ? "Start earning 55% of every verified ad view."
-              : "Sign in to see your balance and payouts."}
-          </p>
-
-          <form onSubmit={submit} className="mt-5 space-y-4">
-            <div>
-              <label className="label" htmlFor="auth-email">
-                Email
-              </label>
-              <input
-                id="auth-email"
-                className="input"
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor="auth-password">
-                Password
-              </label>
-              <input
-                id="auth-password"
-                className="input"
-                type="password"
-                autoComplete={registering ? "new-password" : "current-password"}
-                required
-                minLength={registering ? 10 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              {registering && (
-                <p className="mt-1 text-xs text-neutral-400">At least 10 characters.</p>
-              )}
-              {registering && referralCode && (
-                <p className="mt-2 rounded-lg border border-neutral-200 bg-neutral-50 p-2 text-xs text-neutral-600">
-                  Referral code <span className="font-medium text-neutral-900">{referralCode}</span> will be
-                  applied. The bonus vests only after you earn $1.00 in verified views.
-                </p>
-              )}
-            </div>
-            {error && (
-              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                {error}
+    <div className="auth-screen">
+      <div className="auth-card">
+        {/* Logo renders its own link to "/"; wrapping it in another Link nests
+            anchors, which the HTML parser splits and breaks hydration. */}
+        <div className="auth-brand">
+          <Logo />
+        </div>
+        <h1>{registering ? "Create your account" : "Welcome back"}</h1>
+        <p>
+          {registering
+            ? "Start earning 55% of every verified ad view."
+            : "Sign in to see your balance and payouts."}
+        </p>
+        <form onSubmit={submit} className="auth-fields">
+          <div>
+            <label className="auth-label" htmlFor="auth-email">
+              Email
+            </label>
+            <input
+              id="auth-email"
+              className="auth-input"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="auth-label" htmlFor="auth-password">
+              Password
+            </label>
+            <input
+              id="auth-password"
+              className="auth-input"
+              type="password"
+              autoComplete={registering ? "new-password" : "current-password"}
+              required
+              minLength={registering ? 10 : 1}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            {registering && <p className="auth-hint">At least 10 characters.</p>}
+            {registering && referralCode && (
+              <p className="auth-referral">
+                Referral code <span className="mono">{referralCode}</span> will be applied.
+                The bonus vests only after you earn $1.00 in verified views.
               </p>
             )}
-            <button type="submit" disabled={busy} className="btn-primary w-full">
-              {busy ? "Please wait…" : registering ? "Create account" : "Sign in"}
-            </button>
-          </form>
-
-          <p className="mt-4 text-sm text-neutral-500">
-            {registering ? (
-              <>
-                Already have an account?{" "}
-                <Link to="/sign-in" className="text-accent">
-                  Sign in
-                </Link>
-              </>
-            ) : (
-              <>
-                New here?{" "}
-                <Link to="/sign-up" className="text-accent">
-                  Create an account
-                </Link>
-              </>
-            )}
-          </p>
-        </div>
+          </div>
+          {error && (
+            <p role="alert" className="auth-error">
+              {error}
+            </p>
+          )}
+          <button type="submit" disabled={busy} className="button primary auth-submit">
+            {busy ? "Please wait…" : registering ? "Create account" : "Sign in"}
+            <ArrowUpRight size={14} />
+          </button>
+        </form>
+        <p className="auth-switch">
+          {registering ? (
+            <>
+              Already have an account?{" "}
+              <Link to="/sign-in" className="auth-link">
+                Sign in
+              </Link>
+            </>
+          ) : (
+            <>
+              New here?{" "}
+              <Link to="/sign-up" className="auth-link">
+                Create an account
+              </Link>
+            </>
+          )}
+        </p>
       </div>
-    </main>
+    </div>
   );
 }

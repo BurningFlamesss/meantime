@@ -48,7 +48,9 @@ async function init(): Promise<void> {
   const signOutButton = el<HTMLButtonElement>("sign-out");
 
   const enabled = el<HTMLInputElement>("enabled");
-  const placement = el<HTMLSelectElement>("placement");
+  const placementRadios = Array.from(
+    document.querySelectorAll<HTMLInputElement>("input[name='placement']"),
+  );
   const maxDuration = el<HTMLInputElement>("max-duration");
   const maxDurationLabel = el<HTMLElement>("max-duration-label");
   const theme = el<HTMLSelectElement>("theme");
@@ -70,6 +72,10 @@ async function init(): Promise<void> {
   const rateFill = el<HTMLElement>("rate-fill");
   const rateDetail = el<HTMLElement>("rate-detail");
   const syncNow = el<HTMLButtonElement>("sync-now");
+  const settingsToggle = el<HTMLButtonElement>("settings-toggle");
+  const overviewSection = el<HTMLElement>("overview-section");
+  const settingsSection = el<HTMLElement>("settings-section");
+  const powerLabel = el<HTMLElement>("power-label");
   let signedIn = false;
 
   apiBase.value = await getApiBase();
@@ -77,6 +83,7 @@ async function init(): Promise<void> {
   function renderPause(): void {
     const state = pauseState(settings);
     enabled.checked = settings.enabled;
+    powerLabel.textContent = settings.enabled ? "Making time count" : "Taking a pause";
     pauseBanner.hidden = !state.paused;
     if (!state.paused) return;
     pauseDetail.textContent = state.untilRestart
@@ -191,7 +198,8 @@ async function init(): Promise<void> {
   async function loadBalance(): Promise<void> {
     try {
       const balance = await apiFetch<UserBalance>("/me/balance");
-      statBalance.textContent = `$${(balance.availableMicro / 1_000_000).toFixed(2)}`;
+      // Reference design shows the vault at 3 decimals (micro-dollar precision).
+      statBalance.textContent = `$${(balance.availableMicro / 1_000_000).toFixed(3)}`;
     } catch {
       statBalance.textContent = "–";
     }
@@ -285,7 +293,14 @@ async function init(): Promise<void> {
   });
 
   enabled.checked = settings.enabled;
-  placement.value = settings.placement;
+  for (const radio of placementRadios) {
+    radio.checked = radio.value === settings.placement;
+    radio.addEventListener("change", async () => {
+      if (!radio.checked) return;
+      settings = { ...settings, placement: radio.value as ExtensionSettings["placement"] };
+      await saveSettings({ placement: settings.placement });
+    });
+  }
   theme.value = settings.theme ?? "auto";
   maxDuration.value = String(settings.maxAdDurationSec ?? 15);
   maxDurationLabel.textContent = `${settings.maxAdDurationSec ?? 15}s`;
@@ -329,9 +344,11 @@ async function init(): Promise<void> {
     renderPause();
   });
 
-  placement.addEventListener("change", async () => {
-    settings = { ...settings, placement: placement.value as ExtensionSettings["placement"] };
-    await saveSettings({ placement: settings.placement });
+  settingsToggle.addEventListener("click", () => {
+    const toSettings = !overviewSection.hidden;
+    overviewSection.hidden = toSettings;
+    settingsSection.hidden = !toSettings;
+    settingsToggle.title = toSettings ? "Overview" : "Supported sites";
   });
 
   maxDuration.addEventListener("input", () => {
@@ -379,7 +396,9 @@ async function init(): Promise<void> {
     if (changes[STORAGE_KEYS.SETTINGS]) {
       void getSettings().then((next) => {
         settings = next;
-        placement.value = settings.placement;
+        for (const radio of placementRadios) {
+          radio.checked = radio.value === settings.placement;
+        }
         theme.value = settings.theme ?? "auto";
         maxDuration.value = String(settings.maxAdDurationSec ?? 15);
         maxDurationLabel.textContent = `${settings.maxAdDurationSec ?? 15}s`;
@@ -415,6 +434,9 @@ async function init(): Promise<void> {
     }
   });
 
+  el<HTMLButtonElement>("open-payouts").addEventListener("click", () => {
+    void chrome.tabs.create({ url: `${WEB_BASE}/payouts` });
+  });
   el<HTMLButtonElement>("open-dashboard").addEventListener("click", () => {
     void chrome.tabs.create({ url: `${WEB_BASE}/dashboard` });
   });
@@ -423,6 +445,12 @@ async function init(): Promise<void> {
   });
   el<HTMLButtonElement>("open-site").addEventListener("click", () => {
     void chrome.tabs.create({ url: WEB_BASE });
+  });
+  el<HTMLButtonElement>("open-depiction").addEventListener("click", () => {
+    // The extension-route depiction page bundled inside this extension
+    // (web_accessible_resources): the ad slot + insight card exactly as the
+    // content script renders them.
+    void chrome.tabs.create({ url: chrome.runtime.getURL("depiction.html") });
   });
   el<HTMLButtonElement>("open-privacy").addEventListener("click", () => {
     void chrome.tabs.create({ url: `${WEB_BASE}/privacy` });

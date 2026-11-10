@@ -19,7 +19,7 @@ const CSS = `
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 5px 12px;
+  padding: 10px 13px;
   border-radius: 8px;
   font-size: 13px;
   line-height: 1.35;
@@ -52,9 +52,9 @@ const CSS = `
   max-width: 768px;
   width: calc(100% - 24px);
   pointer-events: auto;
-  height: 42px;
-  min-height: 42px;
-  padding: 5px 12px;
+  height: 44px;
+  min-height: 44px;
+  padding: 6px 13px;
   gap: 12px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
 }
@@ -83,7 +83,7 @@ const CSS = `
   width: auto;
   height: auto;
   min-height: 40px;
-  padding: 4px 10px;
+  padding: 8px 11px;
   gap: 8px;
   border-radius: 8px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
@@ -93,27 +93,27 @@ const CSS = `
 
 /* ---------------- CONTENT HIERARCHY & TYPOGRAPHY ---------------- */
 
-/* Bottom-edge view progress: reads like the card's bottom border filling
-   from left to right. It is absolutely positioned so it never takes space
-   from the paid copy. */
+/* Bottom-edge view progress ("laser" in the reference design): the card's
+   bottom border filling left to right, emerald into cyan. Absolutely
+   positioned so it never takes space from the paid copy. */
 .mt-progress {
   position: absolute;
-  left: 1px;
-  right: 1px;
-  bottom: 1px;
-  height: 3px;
-  border-radius: 0 0 9px 9px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
   overflow: hidden;
+  border-radius: 0 0 8px 8px;
   pointer-events: none;
-  background: rgba(127, 127, 127, 0.16);
+  background: rgba(127, 127, 127, 0.14);
 }
 .mt-progress-fill {
   display: block;
   width: 0%;
   height: 100%;
   border-radius: inherit;
-  background: #2e9e5b;
-  transition: width .1s linear, background .2s ease;
+  background: linear-gradient(90deg, #10b981, #22d3ee);
+  transition: width .06s linear, background .2s ease;
 }
 
 .mt-main {
@@ -233,83 +233,87 @@ const CSS = `
   display: none;
 }
 
-/* ---------------- LIGHT THEME ---------------- */
+/* ---------------- LIGHT THEME ----------------
+   Reference design at light luminance: white surface, near-black ink,
+   emerald CTA. */
 :host([data-theme="light"]) .mt-wrap,
 .mt-wrap.theme-light {
-  background: #ffffff;
-  color: #111827;
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: #fbfdfb;
+  color: #101413;
+  border: 1px solid #10b98126;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
 }
 :host([data-theme="light"]) .mt-headline,
-.theme-light .mt-headline { color: #111827; }
+.theme-light .mt-headline { color: #0d110f; }
 :host([data-theme="light"]) .mt-body,
-.theme-light .mt-body { color: #4b5563; }
+.theme-light .mt-body { color: #47514c; }
 :host([data-theme="light"]) .mt-cta,
 .theme-light .mt-cta {
-  background: #111827;
-  border: 1px solid #111827;
-  color: #ffffff;
+  background: #10b981;
+  border: 1px solid #10b981;
+  color: #071b13;
 }
 :host([data-theme="light"]) .mt-cta:hover,
 .theme-light .mt-cta:hover {
-  background: #374151;
-  border-color: #374151;
+  background: #0ea371;
+  border-color: #0ea371;
 }
 :host([data-theme="light"]) .mt-icon-btn,
-.theme-light .mt-icon-btn { color: #6b7280; }
+.theme-light .mt-icon-btn { color: #5f6d66; }
 :host([data-theme="light"]) .mt-icon-btn:hover,
-.theme-light .mt-icon-btn:hover { background: #f3f4f6; color: #111827; }
+.theme-light .mt-icon-btn:hover { background: #10b98114; color: #101413; }
 :host([data-theme="light"]) .mt-menu,
 .theme-light .mt-menu {
   background: #ffffff;
-  color: #111827;
-  border: 1px solid #e5e7eb;
+  color: #101413;
+  border: 1px solid #10b98126;
   box-shadow: 0 10px 25px -5px rgba(0,0,0,.1), 0 8px 10px -6px rgba(0,0,0,.1);
 }
 :host([data-theme="light"]) .mt-menu button,
-.theme-light .mt-menu button { color: #111827; }
+.theme-light .mt-menu button { color: #101413; }
 :host([data-theme="light"]) .mt-menu button:hover,
-.theme-light .mt-menu button:hover { background: #f3f4f6; }
+.theme-light .mt-menu button:hover { background: #10b98114; }
 
-/* ---------------- DARK THEME ---------------- */
+/* ---------------- DARK THEME ----------------
+   Reference ad-box: #15171a surface, emerald hairline border, emerald CTA
+   with dark ink, laser progress in emerald→cyan. */
 :host([data-theme="dark"]) .mt-wrap,
 .mt-wrap.theme-dark {
-  background: #202123;
-  color: #ececf1;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  background: #15171af2;
+  color: #c6d2cb;
+  border: 1px solid #9ee8cf33;
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.28);
 }
 :host([data-theme="dark"]) .mt-headline,
-.theme-dark .mt-headline { color: #ffffff; }
+.theme-dark .mt-headline { color: #f8f8fa; }
 :host([data-theme="dark"]) .mt-body,
-.theme-dark .mt-body { color: #d1d5db; }
+.theme-dark .mt-body { color: #93939e; }
 :host([data-theme="dark"]) .mt-cta,
 .theme-dark .mt-cta {
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  color: #ffffff;
+  background: #10b981;
+  border: 1px solid #10b981;
+  color: #071b13;
 }
 :host([data-theme="dark"]) .mt-cta:hover,
 .theme-dark .mt-cta:hover {
-  background: rgba(255, 255, 255, 0.22);
-  border-color: rgba(255, 255, 255, 0.45);
+  background: #12cf8e;
+  border-color: #12cf8e;
 }
 :host([data-theme="dark"]) .mt-icon-btn,
-.theme-dark .mt-icon-btn { color: #9ca3af; }
+.theme-dark .mt-icon-btn { color: #8a998f; }
 :host([data-theme="dark"]) .mt-icon-btn:hover,
-.theme-dark .mt-icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.theme-dark .mt-icon-btn:hover { background: #9ee8cf1a; color: #dfeee7; }
 :host([data-theme="dark"]) .mt-menu,
 .theme-dark .mt-menu {
-  background: #28292f;
-  color: #ececf1;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 10px 25px -5px rgba(0,0,0,.5);
+  background: #12141a;
+  color: #d2dce5;
+  border: 1px solid #ffffff20;
+  box-shadow: 0 10px 25px -5px rgba(0,0,0,.6);
 }
 :host([data-theme="dark"]) .mt-menu button,
-.theme-dark .mt-menu button { color: #ececf1; }
+.theme-dark .mt-menu button { color: #c6cfd8; }
 :host([data-theme="dark"]) .mt-menu button:hover,
-.theme-dark .mt-menu button:hover { background: rgba(255, 255, 255, 0.1); }
+.theme-dark .mt-menu button:hover { background: #9ee8cf1a; }
 `;
 
 export interface WidgetCallbacks {
@@ -668,7 +672,7 @@ export class AdWidget {
     const remove = () => {
       const parent = this.host.parentElement;
       this.host.remove();
-      if (parent && parent.id === "meantime-above-composer-slot" && parent.childNodes.length === 0) {
+      if (parent && parent.childNodes.length === 0) {
         parent.remove();
       }
     };

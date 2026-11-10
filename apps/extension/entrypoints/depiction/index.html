@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MeanTime — extension depiction</title>
+    <!--
+      Extension-route depiction (reference: ui/frontend/src/pages/Extension.jsx).
+      Same dark system as the popup: #141418 surfaces, hairline borders, mono
+      eyebrows, one emerald accent. This page is a documentation surface only:
+      it shows the ad slot and insight card exactly as the content script
+      renders them, backed by real stored settings. No remote fonts, no
+      network calls beyond the same API the popup uses.
+    -->
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #141418;
+        --panel: #0f1115;
+        --text: #c2c2cc;
+        --strong: #f0f0f4;
+        --sub: #6c6c79;
+        --line: #ffffff0a;
+        --accent: #10b981;
+        --accent-soft: #317951;
+        --accent-ink: #a4dcbe;
+        --emerald-bright: #d5f7e9;
+        --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+          monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+        font-size: 13px;
+        background: #0d0d10;
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+      .mono {
+        font-family: var(--mono);
+      }
+      .eyebrow {
+        font-family: var(--mono);
+        font-size: 8px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #70707d;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      /* Page shell */
+      .wrap {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 40px 24px 64px;
+      }
+      .page-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 26px;
+      }
+      .page-head h1 {
+        margin: 0;
+        font-size: 26px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: var(--strong);
+      }
+      .page-head p {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: var(--sub);
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 1fr 340px;
+        gap: 20px;
+        align-items: start;
+      }
+      @media (max-width: 900px) {
+        .layout {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      /* Chat workspace mock (the surface the content script adapts) */
+      .workspace {
+        border: 1px solid #ffffff1d;
+        border-radius: 8px;
+        background: var(--panel);
+        overflow: hidden;
+      }
+      .workspace-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .workspace-head span {
+        font-size: 11px;
+        color: var(--sub);
+      }
+      .workspace-body {
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        min-height: 320px;
+      }
+      .turn {
+        max-width: 80%;
+        padding: 12px 14px;
+        border-radius: 8px;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .turn.user {
+        align-self: flex-end;
+        background: #1c1c22;
+        border: 1px solid var(--line);
+        color: var(--strong);
+      }
+      .turn.ai {
+        align-self: flex-start;
+        background: #101317;
+        border: 1px solid var(--line);
+        color: var(--text);
+      }
+      .thinking-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 6px;
+        border: 1px dashed #ffffff14;
+        color: var(--sub);
+        font-size: 11px;
+      }
+      .thinking-row i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        border: 2px solid var(--accent-soft);
+        border-top-color: var(--accent);
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      /* The slot the ad/insight mounts into — mirrors the real mount points:
+         inside the thinking row, or floating above the composer. */
+      .slot {
+        margin-top: 10px;
+      }
+      .composer {
+        margin-top: auto;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        border: 1px solid #ffffff14;
+        border-radius: 8px;
+        padding: 12px 14px;
+        color: var(--sub);
+        font-size: 11px;
+      }
+      .composer .dot {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: #1c1c22;
+        border: 1px solid var(--line);
+      }
+
+      /* Depiction controls (popup replica, right column) */
+      .popup {
+        border: 1px solid #ffffff1d;
+        border-radius: 7px;
+        background: var(--bg);
+        overflow: hidden;
+      }
+      .popup-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 17px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .popup-header strong {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--strong);
+      }
+      .popup-balance {
+        padding: 20px 18px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .popup-balance strong {
+        font-size: 28px;
+        font-weight: 450;
+        display: block;
+        margin-top: 8px;
+        color: var(--emerald-bright);
+      }
+      .popup-controls {
+        padding: 16px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .control-group label,
+      .control-group > span {
+        display: block;
+        font-family: var(--mono);
+        font-size: 8px;
+        letter-spacing: 0.08em;
+        color: #728178;
+        margin-bottom: 8px;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .tiles > label {
+        display: block;
+        padding: 10px;
+        background: #121714;
+        border: 1px solid #ffffff10;
+        border-radius: 5px;
+        color: #7a8b81;
+        font-size: 10px;
+        cursor: pointer;
+      }
+      .tiles > label:has(input:checked) {
+        border-color: #337b54;
+        background: #143023;
+        color: #a2d2b7;
+      }
+      .tiles input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      select {
+        background: #121714;
+        color: #c8d8ce;
+        border: 1px solid #ffffff14;
+        border-radius: 5px;
+        font: inherit;
+        font-size: 11px;
+        padding: 7px 10px;
+      }
+      .footnote {
+        padding: 12px 18px;
+        border-top: 1px solid var(--line);
+        font-size: 10px;
+        color: var(--sub);
+        line-height: 1.6;
+      }
+      .status-line {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 11px;
+        color: var(--sub);
+        padding: 10px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .status-line b {
+        font-weight: 500;
+        color: var(--text);
+      }
+      .hidden {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="page-head">
+        <div>
+          <h1>Extension</h1>
+          <p>
+            Exactly what ships in the MV3 extension: a labelled text ad during
+            AI thinking time, an insight card after it, and the popup controls.
+            Your prompts are never read.
+          </p>
+        </div>
+        <span class="eyebrow">EXTENSION DEPICTION · v0.1.0</span>
+      </div>
+
+      <div class="layout">
+        <!-- LEFT: the in-page surface, as the content script sees it -->
+        <div class="workspace" data-testid="depiction-workspace">
+          <div class="workspace-head">
+            <span id="site-label">ChatGPT</span>
+            <span class="mono" id="mode-label">ads_in_insights</span>
+          </div>
+          <div class="workspace-body">
+            <div class="turn user">
+              Summarize the quarterly revenue split and the verified-view rule.
+            </div>
+            <div class="turn ai">
+              Let me look through the product notes…
+            </div>
+            <div class="thinking-row">
+              <i></i>
+              <span>Thinking…</span>
+              <!-- thinking_indicator slot -->
+              <div class="slot" id="thinking-slot"></div>
+            </div>
+            <div class="composer">
+              <span class="dot"></span>
+              <span>Ask anything — prompts stay private.</span>
+              <!-- above_composer slot floats above this row -->
+              <div class="slot" id="composer-slot"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: popup replica with live controls -->
+        <div class="popup" data-testid="extension-popup">
+          <div class="popup-header">
+            <strong>meantime</strong>
+            <span class="eyebrow">EXTENSION PREVIEW</span>
+          </div>
+
+          <div class="status-line">
+            <span id="power-label">Making time count</span>
+          </div>
+
+          <div class="popup-balance">
+            <span class="eyebrow">YOUR VAULT</span>
+            <strong class="mono" id="stat-balance">—</strong>
+            <span class="eyebrow" style="display: block; margin-top: 14px;">LIFETIME</span>
+            <div class="row" style="margin-top: 8px; font-size: 11px;">
+              <span id="verified-views">—</span>
+              <span id="time-reclaimed">—</span>
+            </div>
+          </div>
+
+          <div class="popup-controls">
+            <div class="control-group">
+              <span>CONTENT MODE</span>
+              <div class="tiles">
+                <label>
+                  <input type="radio" name="contentMode" value="ads_in_insights" checked />
+                  Ads + insights
+                </label>
+                <label>
+                  <input type="radio" name="contentMode" value="ads_only" />
+                  Ads only
+                </label>
+                <label>
+                  <input type="radio" name="contentMode" value="insights_only" />
+                  Insights only
+                </label>
+                <label>
+                  <input type="radio" name="contentMode" value="off" />
+                  Off
+                </label>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span>PLACEMENT</span>
+              <div class="tiles">
+                <label>
+                  <input type="radio" name="placement" value="thinking_indicator" checked />
+                  Thinking bubble
+                </label>
+                <label>
+                  <input type="radio" name="placement" value="above_composer" />
+                  Above prompt box
+                </label>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span>AD THEME</span>
+              <select id="theme" aria-label="Ad theme">
+                <option value="auto">Auto (match website)</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="footnote">
+            The ad slot shows neutral copy until a real campaign is served. The
+            insight card uses the same closed Shadow DOM renderer as the content
+            script. Nothing here reads prompt text.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

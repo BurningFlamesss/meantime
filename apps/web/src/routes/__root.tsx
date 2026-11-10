@@ -1,6 +1,16 @@
 import { createRootRoute, Outlet, HeadContent, Scripts } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { Toaster } from "sonner";
+
+import { StoreProvider } from "../experience/store";
+import { Layout } from "../experience/components/Layout";
+
 import "../index.css";
+import "../styles/app.css";
+import "../styles/pages.css";
+import "../styles/responsive.css";
+import "../styles/refresh.css";
+import "../styles/workflow.css";
 
 export const Route = createRootRoute({
   head: () => ({
@@ -16,7 +26,12 @@ export const Route = createRootRoute({
 function RootComponent() {
   return (
     <RootDocument>
-      <Outlet />
+      <StoreProvider>
+        <Layout>
+          <Outlet />
+        </Layout>
+        <Toaster theme="dark" position="bottom-right" />
+      </StoreProvider>
     </RootDocument>
   );
 }
@@ -27,7 +42,7 @@ function RootDocument({ children }: { children: ReactNode }) {
       <head>
         <HeadContent />
       </head>
-      <body className="min-h-screen bg-neutral-50 text-neutral-900 antialiased">
+      <body className="min-h-screen antialiased">
         {children}
         <Scripts />
       </body>

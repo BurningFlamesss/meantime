@@ -343,7 +343,11 @@ Other postings:
 
 - Welcome bonus: `platform:promo_liability` → `user_pending:{id}`, $1.00.
 - Social task: `platform:promo_liability` → `user:{id}`, $0.10.
-- Referral: `platform:promo_liability` → `user:{referrer}`, $0.50.
+- Referral: `platform:promo_liability` → `user:{referrer}`, $0.50. Qualification
+  reads lifetime `ad_revenue_share` credits to the referred user from the
+  ledger (never the spendable balance, which includes promotional credits and
+  falls on withdrawal) and requires the platform's 45% share of that spend to
+  cover the bonus.
 - Payout request: `user:{id}` → `platform:float`; pending bonus unlocked to
   `user:{id}` at the same time. The whole request (balance re-check, open-request
 guard, destination claim, request row and debit) runs inside one transaction
@@ -469,6 +473,9 @@ store cluster + hash only; discard raw IP
 | `lib/api-client.ts` | Auth header injection, optional deflate compression, base URL resolution. |
 | `lib/storage.ts` | Typed `chrome.storage.local` helpers, settings defaults, pause sentinels, pacing snapshot, prefetch-cooldown state, UUIDv4. |
 | `entrypoints/popup/*` | Enable toggle, display mode, placement, pause picker (5/10/15/60 min, until restart, indefinite), cache/pending/balance stats, ad rate-limit exhaustion bar, website/privacy/terms links. |
+| `entrypoints/depiction/*` | The `/extension` route's depiction, bundled inside the extension: renders the chat workspace + popup replica using the real `AdWidget`/`InsightWidget` classes (inert lease, no-op callbacks — no impression is reported) beside live settings controls (`applyControlPatch`) and fail-silent balance/views from `/me/balance` + `/me/impressions`. Opened from the popup footer via `web_accessible_resources`; no new permissions. |
+| `lib/extension-page.ts` | Shared helpers for extension-shaped pages (web `/extension` + `depiction`): content modes, balance fetch wrapper, money/count/reclaimed formatting, settings patches. |
+| `lib/insight-widget.ts` | Insight card in the same closed-Shadow-DOM style as the ad widget; http(s)-only CTA, no-op-capable callbacks. |
 
 ### 6.3 `apps/api`
 
@@ -504,9 +511,12 @@ store cluster + hash only; discard raw IP
 | `src/routes/advertiser.tsx` | Campaign form, geo chips, moderation panel, campaign table, analytics, A/B variants, geo table. |
 | `src/routes/privacy.tsx` / `terms.tsx` | Plain-language legal pages describing the data the stack actually stores and the earning/payout terms of this deployment. |
 | `src/lib/api.ts` | Fetch wrapper, bearer token from localStorage. |
-| `src/lib/shell.tsx` | Sticky header, nav, page header. |
-| `src/lib/ui.tsx` | `Stat`, `Badge`, `Empty`, `Table`. |
-| `src/lib/format.ts` | Micro-dollar and duration formatting. |
+| `src/lib/auth-form.tsx` | Shared sign-in/sign-up form (email + password, referral code on register). |
+| `src/lib/utils.ts` | `cn` class-merge helper for the experience UI primitives. |
+| `src/experience/components/Layout.tsx` | Dark navbar + footer shell around every route. |
+| `src/experience/pages/*.tsx` | Ported reference pages (home, dashboard, insights, rewards, referrals, payouts, advertiser, advertiser analytics, extension, admin). |
+| `src/experience/ui/` | Radix-based primitives (dropdown menu, dialog, sheet). |
+| `src/styles/*.css` | Ported reference stylesheets (tokens, components, pages, responsive). |
 
 ---
 
@@ -562,7 +572,7 @@ consumed.
 
 ## 8. Data model
 
-**18 tables.** Money is `bigint` micro-dollars (`$1.00 = 1_000_000`).
+**27 tables.** Money is `bigint` micro-dollars (`$1.00 = 1_000_000`).
 
 ```mermaid
 erDiagram
@@ -789,7 +799,8 @@ These are tracked as tasks in [TASKS.md](./TASKS.md).
 
 1. Reviewer access is a shared operator key, not per-reviewer accounts.
 2. No real payout processor; requests stop at `approved`/`auditing`.
-3. No unit/integration suite. `scripts/smoke.mjs` (`pnpm smoke`) covers the API
+3. A unit suite exists (`scripts/test-unit.mjs`, `pnpm test`), but there is no
+   web/extension DOM suite. `scripts/smoke.mjs` (`pnpm smoke`) covers the API
    surface end to end; web and extension checks are still manual.
 4. CSRF protection is unnecessary for the bearer-only flow today; email
    verification and password reset are not implemented.
@@ -848,9 +859,11 @@ Verified:
   approval paid exactly once.
 - The reviewer UI loaded at both `localhost` and `127.0.0.1` origins and
   rendered live queue rows after the loopback CORS fix.
-- `pnpm db:migrate` applies all 18 tables (migrations `0000`–`0005`);
-  `pnpm db:seed` inserts the demo advertiser and two active campaigns, and
-  re-runs print `Seed already applied.`
+- `pnpm db:migrate` applies all 27 tables (migrations `0000`–`0008`);
+  `pnpm db:seed` inserts the demo advertiser, two active campaigns, five
+  editorial insights, and three paused reward milestones; re-runs are idempotent
+  and print `Seed complete (demo advertiser/campaigns, editorial insights,
+  reward milestones).`
 - `POST /auth/register` and `/auth/login` return tokens; `/me/balance` starts at
   the $1.00 pending welcome bonus.
 - `POST /ads/prefetch` issues signed leases with pacing info.
@@ -869,7 +882,7 @@ Verified:
 - Advertiser auth: register/login issue a 1-hour access token plus a rotating
   refresh session; a spent refresh token and a revoked one both return `401`;
   the portal rotates on `401` and revokes on sign-out.
-- `pnpm smoke` (30/30 against the live API and real checkpoint): advertiser
+- `pnpm smoke` (29 passed, 1 classifier-dependent skip in the 2026-11-08 run, against the live API and real checkpoint): advertiser
   sessions and token scoping, a clean campaign through moderation, a verified
   5 s view paying 55%, referral attribution across two client networks, the
   $1.00 vesting threshold, the $0.50 referrer bonus, and the reviewer surface:
@@ -877,7 +890,7 @@ Verified:
   and campaign/task/payout decisions with their reward credit and payout debit.
 - `docker compose up -d` brings Postgres 16, Redis 7, s3mock, and the real
   Laya image up healthy; `pnpm db:migrate` and `pnpm db:seed` apply to the
-  compose database, and `pnpm smoke` passes 30/30 against it. A presigned `PUT`
+  compose database, and `pnpm smoke` passes against it. A presigned `PUT`
   into s3mock is accepted, `HeadObject` validates it, and `/tasks/submit`
   records the proof.
 - Moderation against the **real checkpoints** (`pnpm laya:check` 46/46,
@@ -922,3 +935,66 @@ Not verified:
 Two bugs found during this run were fixed: BigInt money columns now serialize
 as decimal strings (the web client already types them as strings), and the
 referral lookup no longer depends on `pgcrypto`.
+
+---
+
+## Growth surfaces (v0.2)
+
+### Ad rotation lifecycle
+
+`POST /ads/prefetch` issues a normal single-use lease per ad. During a long
+generation the content script may request another ad after the current one has
+settled, then mounts the replacement only after destroying the previous widget.
+`ImpressionEvent.waitingSessionId` groups the ads from one prompt and
+`rotationIndex` orders them (0 = first). Telemetry persists both fields plus the
+lease's creative variant id, so rotation and A/B reporting are queryable without
+new money paths. Rotation is bounded by `ROTATION` (three rotations, 180 s
+session) and stops on response completion, blur, snooze, or pacing.
+
+### Insight delivery path
+
+`insights` stores editorial and advertiser-contributed content. Delivery goes
+through `insightPreferences` → `insightDeliveries`; reads/clicks write
+`interestInteractions` and update the delivery row. This path deliberately does
+not touch `adLeases`, `impressions`, `ledgerEntries`, or campaign spend, so an
+insight can never be billed as an ad. `POST /advertiser/insights` runs the same
+policy/Laya moderation as campaigns but always stores `needs_review` unless
+policy hard-rejects; an operator publishes it through `/admin/insights/:id/review`.
+
+### Interest inference
+
+`apps/api/src/interests.ts` scores only MeanTime insight interactions
+(`insight_delivered` 1, `insight_read` 1.5, `insight_cta_click` 2.5,
+`interest_dismissed` −2) with a 30-day exponential decay. Discovered interests
+below 60 confidence never affect targeting. `loadTargetingInterests` combines
+declared interests with high-confidence discovered ones; prefetch filters
+interest-targeted campaigns against that set. No prompt or conversation content
+is read.
+
+### Referral funding and reversals
+
+`maybeQualifyReferral` sums only `ad_revenue_share` credits and
+`adjustment` entries that reference an impression. A reversed impression posts a
+negative adjustment to the user and refunds the advertiser, so it nets out of
+qualifying earnings. Funding requires platform margin (45/55 of qualifying
+earnings) minus the configured reserve to cover the bonus; the lifecycle
+timestamps are persisted before the one-time bonus transfer.
+
+### Rewards and admin review
+
+`rewardMilestones` defines verified-view thresholds and a status. `userRewards`
+stores one claim per user/milestone with shipping fields for physical rewards.
+Claims require the milestone to be `active` and the verified-view count to meet
+the threshold. Operators review insight contributions, reward claims, referral
+funding, and impression reversals through the admin API; every decision writes an
+`insightReviews` row and/or a `logFraud` audit entry. An impression reversal is a
+set of compensating ledger transfers plus a status change, never a deletion.
+
+### Advertiser intelligence
+
+`GET /advertiser/estimate` aggregates the last seven days and returns
+`eligible: false` below 20 verified views. `GET .../hourly` groups impressions by
+hour. `GET .../recommendations` requires at least 50 views and returns
+explanations, not black-box scores. `GET .../experiment` uses a two-proportion
+z-test with a 100-view floor per side and a 90% confidence / 5-point difference
+bar before naming a winner.

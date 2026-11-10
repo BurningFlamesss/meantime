@@ -1,15 +1,22 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import {
   campaigns,
   campaignVariants,
+  impressions,
+  insights,
+  insightReviews,
   payoutDestinations,
   payoutRequests,
+  referrals,
+  rewardMilestones,
   socialTasks,
+  userRewards,
   users,
 } from "@meantime/shared/db";
+import { insightReviewSchema, rewardReviewSchema } from "@meantime/shared";
 import type { AppContext } from "../context.js";
 import { ACCOUNTS, balanceOf, postTransfer } from "../ledger.js";
 import { logFraud } from "../fraud/trust.js";
@@ -18,6 +25,9 @@ import { rateLimit } from "../rate-limit.js";
 const reviewSchema = z.object({
   decision: z.enum(["approve", "reject"]),
   notes: z.string().max(500).optional(),
+});
+const milestoneStatusSchema = z.object({
+  status: z.enum(["active", "paused", "retired"]),
 });
 
 function adminAuthorized(req: FastifyRequest, ctx: AppContext): "ok" | "disabled" | "denied" {
@@ -348,5 +358,227 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
       detail: { payoutId: id, amountMicro: existing.amountMicro.toString(), notes: note ?? null },
     });
     return outcome.request;
+  });
+
+  /* -------------------- advertiser educational insights ------------------ */
+
+  app.get("/admin/insights", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    return ctx.db
+      .select()
+      .from(insights)
+      .where(inArray(insights.editorialStatus, ["needs_review", "rejected", "suspended"]))
+      .orderBy(desc(insights.createdAt))
+      .limit(100);
+  });
+
+  app.post("/admin/insights/:id/review", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const { id } = req.params as { id: string };
+    const body = insightReviewSchema.parse(req.body);
+    const [existing] = await ctx.db.select().from(insights).where(eq(insights.id, id)).limit(1);
+    if (!existing) return reply.code(404).send({ error: "not_found" });
+
+    const nextStatus =
+      body.decision === "approve"
+        ? "published"
+        : body.decision === "suspend"
+          ? "suspended"
+          : "rejected";
+    const [updated] = await ctx.db
+      .update(insights)
+      .set({
+        editorialStatus: nextStatus,
+        publishedAt: body.decision === "approve" ? new Date() : existing.publishedAt,
+        lastReviewedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(insights.id, id))
+      .returning();
+
+    await ctx.db.insert(insightReviews).values({
+      insightId: id,
+      reviewType: "human",
+      reviewerId: "operator",
+      decision: body.decision,
+      reason: body.notes ?? null,
+      metadata: { previousStatus: existing.editorialStatus },
+    });
+    await logFraud(ctx.db, {
+      severity: "info",
+      rule: `admin_insight_${body.decision}`,
+      detail: { insightId: id, notes: body.notes ?? null },
+    });
+    return updated;
+  });
+
+  /* ------------------------- referral funding audit ---------------------- */
+
+  app.get("/admin/referrals", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    return ctx.db
+      .select()
+      .from(referrals)
+      .orderBy(desc(referrals.createdAt))
+      .limit(100);
+  });
+
+  /* ---------------------------- reward claims ---------------------------- */
+
+  app.get("/admin/rewards", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    return ctx.db
+      .select({
+        id: userRewards.id,
+        userId: userRewards.userId,
+        email: users.email,
+        milestone: rewardMilestones.name,
+        claimStatus: userRewards.claimStatus,
+        shippingName: userRewards.shippingName,
+        shippingAddress: userRewards.shippingAddress,
+        shippingCountry: userRewards.shippingCountry,
+        claimedAt: userRewards.claimedAt,
+      })
+      .from(userRewards)
+      .innerJoin(users, eq(userRewards.userId, users.id))
+      .innerJoin(rewardMilestones, eq(userRewards.milestoneId, rewardMilestones.id))
+      .where(inArray(userRewards.claimStatus, ["requested", "approved"]))
+      .orderBy(desc(userRewards.claimedAt))
+      .limit(100);
+  });
+
+  app.post("/admin/rewards/:id/review", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const { id } = req.params as { id: string };
+    const body = rewardReviewSchema.parse(req.body);
+    const next =
+      body.decision === "fulfill" ? "fulfilled" : body.decision === "approve" ? "approved" : "rejected";
+    const [updated] = await ctx.db
+      .update(userRewards)
+      .set({
+        claimStatus: next,
+        reviewedAt: new Date(),
+        fulfilledAt: body.decision === "fulfill" ? new Date() : null,
+        reviewerNotes: body.notes ?? null,
+        updatedAt: new Date(),
+      })
+      .where(eq(userRewards.id, id))
+      .returning();
+    if (!updated) return reply.code(404).send({ error: "not_found" });
+    await logFraud(ctx.db, {
+      userId: updated.userId,
+      severity: "info",
+      rule: `admin_reward_${body.decision}`,
+      detail: { rewardId: id, notes: body.notes ?? null },
+    });
+    return updated;
+  });
+
+  app.post("/admin/milestones/:id/status", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const { id } = req.params as { id: string };
+    const body = milestoneStatusSchema.parse(req.body);
+    const [updated] = await ctx.db
+      .update(rewardMilestones)
+      .set({ status: body.status, updatedAt: new Date() })
+      .where(eq(rewardMilestones.id, id))
+      .returning();
+    if (!updated) return reply.code(404).send({ error: "not_found" });
+    return updated;
+  });
+
+  /* --------------------------- impression reversal ----------------------- */
+
+  app.post("/admin/impressions/:id/reverse", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const { id } = req.params as { id: string };
+    const [impression] = await ctx.db
+      .select()
+      .from(impressions)
+      .where(eq(impressions.id, id))
+      .limit(1);
+    if (!impression) return reply.code(404).send({ error: "not_found" });
+    if (!impression.earned || impression.status !== "verified") {
+      return reply.code(409).send({ error: "not_verified" });
+    }
+    const [campaign] = await ctx.db
+      .select()
+      .from(campaigns)
+      .where(eq(campaigns.id, impression.campaignId))
+      .limit(1);
+    if (!campaign) return reply.code(404).send({ error: "campaign_missing" });
+
+    const earnedMicro = impression.earnedMicro;
+    const platformMicro = campaign.cpiMicro - earnedMicro;
+    const today = new Date().toISOString().slice(0, 10);
+
+    const reversed = await ctx.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(impressions)
+        .set({
+          earned: false,
+          status: "rejected",
+          rejectionReasons: [...(impression.rejectionReasons ?? []), "reversed"],
+        })
+        .where(and(eq(impressions.id, id), eq(impressions.status, "verified")))
+        .returning();
+      if (!updated) return null;
+
+      // Reversing entries, never deletion. The original impression row and its
+      // earning math stay in place for audit.
+      if (earnedMicro > 0n) {
+        await postTransfer(tx, {
+          entryType: "adjustment",
+          from: ACCOUNTS.user(impression.userId),
+          to: ACCOUNTS.platformFloat,
+          amountMicro: earnedMicro,
+          referenceType: "impression",
+          referenceId: id,
+          memo: "Verified impression reversed by reviewer",
+        });
+      }
+      if (platformMicro > 0n) {
+        await postTransfer(tx, {
+          entryType: "adjustment",
+          from: ACCOUNTS.platformRevenue,
+          to: ACCOUNTS.platformFloat,
+          amountMicro: platformMicro,
+          referenceType: "impression",
+          referenceId: id,
+          memo: "Platform share reversed by reviewer",
+        });
+      }
+      await postTransfer(tx, {
+        entryType: "adjustment",
+        from: ACCOUNTS.platformFloat,
+        to: ACCOUNTS.advertiser(campaign.advertiserId),
+        amountMicro: campaign.cpiMicro,
+        referenceType: "impression",
+        referenceId: id,
+        memo: "Advertiser refund for reversed impression",
+      });
+
+      await tx
+        .update(campaigns)
+        .set({
+          spentTotalMicro: sql`greatest(${campaigns.spentTotalMicro} - ${campaign.cpiMicro}, 0)`,
+          spentTodayMicro:
+            campaign.spendDate === today
+              ? sql`greatest(${campaigns.spentTodayMicro} - ${campaign.cpiMicro}, 0)`
+              : campaign.spentTodayMicro,
+          updatedAt: new Date(),
+        })
+        .where(eq(campaigns.id, campaign.id));
+      return updated;
+    });
+    if (!reversed) return reply.code(409).send({ error: "already_reversed" });
+
+    await logFraud(ctx.db, {
+      userId: impression.userId,
+      severity: "warning",
+      rule: "impression_reversed",
+      detail: { impressionId: id, earnedMicro: earnedMicro.toString() },
+    });
+    return reversed;
   });
 }

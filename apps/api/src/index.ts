@@ -9,6 +9,9 @@ import { userRoutes, advertiserRoutes } from "./routes/users-advertisers.js";
 import { advertiserListRoutes } from "./routes/advertiser-list.js";
 import { advertiserAuthRoutes } from "./routes/advertiser-auth.js";
 import { adminRoutes } from "./routes/admin.js";
+import { growthRoutes } from "./routes/growth.js";
+import { intelligenceRoutes } from "./routes/intelligence.js";
+import { experienceRoutes } from "./routes/experience.js";
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -72,7 +75,10 @@ async function main(): Promise<void> {
   await advertiserAuthRoutes(app, ctx);
   await advertiserRoutes(app, ctx);
   await advertiserListRoutes(app, ctx);
+  await growthRoutes(app, ctx);
+  await intelligenceRoutes(app, ctx);
   await adminRoutes(app, ctx);
+  await experienceRoutes(app, ctx);
 
   app.setErrorHandler((err: Error, req, reply) => {
     const requestId = req.id;

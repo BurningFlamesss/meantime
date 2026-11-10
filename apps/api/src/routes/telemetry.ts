@@ -203,7 +203,11 @@ async function processEvent(
 
     const today = new Date().toISOString().slice(0, 10);
     const spentToday = campaign.spendDate === today ? campaign.spentTodayMicro : 0n;
-    if (spentToday + campaign.cpiMicro > campaign.dailyBudgetMicro) {
+    const nextTotal = campaign.spentTotalMicro + campaign.cpiMicro;
+    const exceedsDaily = spentToday + campaign.cpiMicro > campaign.dailyBudgetMicro;
+    const exceedsTotal =
+      campaign.totalBudgetMicro !== null && nextTotal > campaign.totalBudgetMicro;
+    if (exceedsDaily || exceedsTotal) {
       if (campaign.status === "active") {
         await tx
           .update(campaigns)
@@ -226,6 +230,9 @@ async function processEvent(
         leaseId: lease.lid,
         userId,
         campaignId,
+        variantId: lease.vid ?? null,
+        waitingSessionId: event.waitingSessionId ?? null,
+        rotationIndex: event.rotationIndex ?? 0,
         platform: event.platform,
         placement: event.placement,
         displayMode: event.displayMode,
@@ -272,7 +279,9 @@ async function processEvent(
     });
 
     const nextSpentToday = spentToday + campaign.cpiMicro;
-    const isExhausted = nextSpentToday >= campaign.dailyBudgetMicro;
+    const isExhausted =
+      nextSpentToday >= campaign.dailyBudgetMicro ||
+      (campaign.totalBudgetMicro !== null && nextTotal >= campaign.totalBudgetMicro);
 
     await tx
       .update(campaigns)
@@ -332,6 +341,8 @@ async function persist(
       leaseId,
       userId,
       campaignId,
+      waitingSessionId: event.waitingSessionId ?? null,
+      rotationIndex: event.rotationIndex ?? 0,
       platform: event.platform,
       placement: event.placement,
       displayMode: event.displayMode,

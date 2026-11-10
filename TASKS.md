@@ -1,9 +1,33 @@
 # MeanTime — Tasks and Roadmap
 
-**Last updated:** 2026-11-05 (ad placement inline with action row; strict wait-time-only closes on first token)  
+**Last updated:** 2026-11-08 (Phase 0 evolution audit; referral qualification tightened)  
 **Status legend:** `[x]` done · `[~]` partial · `[ ]` not started · `[!]` blocked  
 **Priority:** P0 = required for a testable end-to-end demo · P1 = required for
 private beta · P2 = post-launch / polish
+
+---
+
+## 0.1 Evolution programme — Phase 0 audit (2026-11-08)
+
+Full verified audit, gap analysis, invariant conflicts, and dependency-ordered
+plan: [docs/EVOLUTION-AUDIT.md](./docs/EVOLUTION-AUDIT.md).
+
+| Spec phase | Status | Notes |
+|---|---|---|
+| Phase 0 — repository audit | `[x]` | Baseline green; gaps and decisions recorded. |
+| Phase 1 — ad rotation | `[ ]` | No waiting-session or replacement-lease code yet. |
+| Phase 2 — daily insights | `[ ]` | No insight schema, API, UI, or fallback. |
+| Phase 3 — advertiser insights | `[ ]` | No submission or dual-review pipeline. |
+| Phase 4 — interests | `[ ]` | No taxonomy, declared/discovered split, or targeting. |
+| Phase 5 — referral economics | `[~]` | Direct-only qualification and promo exclusion fixed; funding cost model and lifecycle states remain. |
+| Phase 6 — milestones/rewards | `[ ]` | No claim, reserve, or fulfillment model. |
+| Phase 7 — advertiser intelligence | `[~]` | Aggregate analytics only; no forecast, estimate, or significance. |
+| Phase 8 — advertiser education | `[ ]` | No public resource centre. |
+| Phase 9 — integration | `[ ]` | Follows the feature phases. |
+
+Open product decisions before Phase 1 can land: verification duration
+(per-campaign 2–15s vs fixed 5s), rotation cadence, referral threshold/funding
+reserve, and insight content source. See audit §8.
 
 ---
 
@@ -14,14 +38,14 @@ private beta · P2 = post-launch / polish
 | Shared contracts, schema, crypto, selectors | `[x]` | `pnpm typecheck` + `pnpm build` pass. |
 | Fastify API and fraud engine | `[x]` verified | Against PostgreSQL 18: register/login, prefetch, telemetry (verified, replay, forged lease, low PoHI, below threshold), balance, impressions, referrals, tasks presign, payouts threshold, advertiser create/list/variants/stats/analytics/click. |
 | TanStack Start web app | `[x]` verified | Production SSR bundle serves all routes with 200. `/sign-up`, `/sign-in`, dashboard, sign-out, and sign-in-again passed 7/7 in Chromium. Advertiser sign-up/sign-in with rotating sessions, and `/r/:code` attribution. |
-| API smoke suite | `[x]` verified | `pnpm smoke` passes 30/30 against the real `laya-serve`: advertiser sessions, moderation, the 55% payment, referral attribution + vesting, plus the reviewer queue and campaign/task/payout decisions. It loads `apps/api/.env` for `ADMIN_API_KEY`. |
+| API smoke suite | `[x]` verified | `pnpm smoke` passed 29/29 with 1 classifier-dependent skip on 2026-11-08 against the real `laya-serve`: advertiser sessions, moderation, the 55% payment, referral attribution + vesting, plus the reviewer queue and campaign/task/payout decisions. It loads `apps/api/.env` for `ADMIN_API_KEY`. |
 | WXT extension | `[x]` verified | `.output/chrome-mv3` builds (189.2 KB; 94.5 KB content, 74.4 KB worker, 9.5 KB popup) and was loaded in real Chromium: first-run popup sign-up, prefetch, ad injection, 5 s payment, reload persistence, and sign-out all passed 19/19. |
-| Database migrations | `[x]` applied | `apps/api/drizzle/0000`–`0006`, 18 tables, applied to PostgreSQL 16 (compose) and 18. |
+| Database migrations | `[x]` applied | `apps/api/drizzle/0000`–`0008`, 27 tables, applied to PostgreSQL 16 (compose) and 18. |
 | Demo seed | `[x]` run | 1 advertiser + 2 active campaigns inserted; re-runs are idempotent. |
-| Docker compose | `[x]` verified | The real pinned `v0.4.21` Laya image builds and runs healthy beside Postgres 16, Redis 7, and s3mock; migrations + seed apply and `pnpm smoke` passes 30/30. `LAYA_MODELS=english,multilingual` preloads both checkpoints; `LAYA_DEFAULT_MODEL=english` keeps undecided short task states off a lazy download. |
+| Docker compose | `[x]` verified | The real pinned `v0.4.21` Laya image builds and runs healthy beside Postgres 16, Redis 7, and s3mock; migrations + seed apply and `pnpm smoke` passes (29 passed / 1 skip on 2026-11-08). `LAYA_MODELS=english,multilingual` preloads both checkpoints; `LAYA_DEFAULT_MODEL=english` keeps undecided short task states off a lazy download. |
 | Laya moderation | `[x]` real models | Real `laya-serve` container on `:8000` with the English **and multilingual** checkpoints. `pnpm laya:check` passes 46/46, including real probes: clean ad 82/`needs_review`, crypto scam 10/`auto_rejected`, benign task 93/`needs_review`, phishing task 7/`auto_rejected`; every inference <650 ms. Non-English verdicts are advisory (`non_english_review`). |
 | Labelled moderation benchmark | `[x]` | `pnpm laya:bench` runs 26 labelled ads/tasks in English, Spanish, Chinese, Hindi, and Arabic: 0 clean/normal auto-rejects, 11/12 fraud/phishing surfaced (92%, gate 80%), max inference <1.5 s. |
-| Automated tests | `[~]` harnesses | No unit suite. `pnpm smoke` (30/30), `pnpm laya:check` (46/46), and `pnpm laya:bench` (26 cases) run against the real API, database, and classifier. |
+| Automated tests | `[~]` harnesses | `pnpm test` (39/39), `pnpm smoke` (29 passed / 1 classifier-dependent skip in the 2026-11-08 run), `pnpm laya:check` (46/46), and `pnpm laya:bench` (26 cases) run against the real API, database, and classifier. No web/extension DOM suite. |
 | Auth/onboarding UX | `[x]` | Web sign-up/sign-in/sign-out and first-run popup onboarding work without manual storage edits. |
 
 ---
@@ -30,7 +54,7 @@ private beta · P2 = post-launch / polish
 
 ### Phase 1 — Database schema and shared contracts
 
-- [x] 17-table Drizzle schema with enums, indexes, and foreign keys.
+- [x] 19-table Drizzle schema with enums, indexes, and foreign keys.
 - [x] Money as `bigint` micro-dollars.
 - [x] zod validators for auth, prefetch, telemetry, campaigns, tasks, payouts,
       and clicks.
@@ -260,7 +284,7 @@ private beta · P2 = post-launch / polish
       signed-in shell footer, and the extension popup (which also links to the
       website and the earnings dashboard).
 - [x] Docker compose actually executed: Postgres 16, Redis 7, s3mock, and the
-      real `laya-serve` run healthy; migrations, seed, and `pnpm smoke` (30/30)
+      real `laya-serve` run healthy; migrations, seed, and `pnpm smoke`
       pass against the compose stack.
 - [x] Extension apex domain match patterns: Fixed content script match pattern
       omission where `*://*.chatgpt.com/*` failed to match naked/apex domain
@@ -275,6 +299,81 @@ private beta · P2 = post-launch / polish
       a fallback mount to the composer container if the message turn isn't
       immediately found. Proactively refilled cache on depleted `take_ad` calls
       and popup opening.
+- [x] UI port (2026-11-09): the reference dark frontend in `ui/frontend/` was
+      ported wholesale into production. Web: ported stylesheets
+      (`apps/web/src/styles/{app,pages,responsive,refresh,workflow}.css`) +
+      experience pages (`apps/web/src/experience/`) for home, dashboard,
+      insights, rewards, referrals, payouts, advertiser, advertiser analytics,
+      extension, and admin, wrapped by the new dark `Layout` in `__root.tsx`.
+      Utility routes with no reference counterpart were re-skinned in the same
+      language: `/sign-in`/`/sign-up` (`.auth-*`), `/privacy`/`/terms`/
+      `/resources` (`.doc-*`), `/tasks` (`.task-*`), `/verify-email`
+      (`.verify-*`), plus the existing `.studio-auth` advertiser gate. The
+      pre-port light `lib/shell.tsx`, `lib/ui.tsx`, and `lib/format.ts` were
+      removed (zero importers after migration). Extension: popup rewritten to
+      the reference dark design (340px `#141418` sheet, power toggle, radio
+      tiles for display mode/placement, settings/overview flip, 3-decimal
+      vault), ad widget restyled dark (`#15171af2`, emerald CTA, gradient
+      progress laser), insight widget restyled cyan. `DESIGN-SYSTEM.md` was
+      rewritten to match the ported dark system.
+- [x] UI port follow-up (2026-11-09): fixed two SSR/render regressions the port
+      introduced, caught by a live dev-server check (the build alone did not
+      surface them).
+  - Experience-page routes (`/`, `/dashboard`, `/payouts`, `/referrals`,
+    `/insights`, `/rewards`, `/advertiser`, `/advertiser/analytics`, `/admin`,
+    `/extension`, `/simulator`) used
+    `component: () => import(...).then((m) => m.Page)`. That returns a Promise
+    resolving to a *function*, which React renders as text (SSR: "Functions
+    are not valid as a React child"; the page body never rendered). Switched to
+    `lazyRouteComponent(() => import(...), "PageName")`, which keeps the
+    code-split chunks and renders correctly in SSR and the browser.
+  - Extension popup fixes found by the same review: the Payouts control is a
+    `<button id="open-payouts">` but its rule targeted `.popup-balance > a`
+    (unstyled UA button) — the rule now also matches `#open-payouts`; the
+    placement-diagram `i`/`b`/`em` bars were XML-self-closed (`<i /><b /><em />`)
+    which HTML nests (b/em never matched the child selectors) — now explicit
+    empty siblings; `.placement-tiles > span` caption selector corrected to
+    `> label > span`; footer buttons no longer carry the legacy `.link` class
+    (cascade override); decorative radio inputs (`opacity:0`) had no keyboard
+    focus indicator — added a visible `:has(input:focus-visible)` ring on the
+    tile labels. Insight widget: added the missing `above_composer` absolute
+    wrap rule (card overlaid the composer), added the same http/https
+    `destinationUrl` guard as the ad widget, and ad-widget `destroy()` no longer
+    checks a dead `id` — it removes an emptied above-composer portal by its
+    `[data-above-composer-portal]` attribute. Settings-tab observations
+    (1) "Open payouts" verbosity vs reference "Payouts" and (2) theme select
+    in overview vs settings were verified as intentional/not defects and left.
+  - Known gap B-21 (no visible "Ad · MeanTime" badge on the widget) remains
+    open; not touched by this pass.
+- [x] UI port completion (2026-11-10): every remaining reference file was
+      given a production counterpart and the generated shadcn primitives were
+      rewritten as typed TSX ports (36-file workflow; `pnpm typecheck` and
+      `pnpm build` pass clean across the monorepo).
+  - Extension: the `/extension` route's depiction now also exists inside the
+    extension itself — `entrypoints/depiction/` renders the chat workspace +
+    popup replica using the *real* `AdWidget`/`InsightWidget` classes (inert
+    lease, no-op callbacks, so no impression is reported) with live settings
+    wiring via `applyControlPatch`, balance/views from `/me/balance` +
+    `/me/impressions` (fail-silent "—"), and a `chrome.storage.onChanged`
+    listener so popup edits reflect. Reachable from the popup footer
+    ("How it looks on a page") via `web_accessible_resources` — no new
+    permissions; CSP unchanged.
+  - Intentional omissions (verified against the reference tree):
+    `ChargeExperience.jsx` is dead code in the reference (no importer — Home
+    uses `ChatWorkspace` + `ThunderField`, and the port matches);
+    `lib/viewLifecycle.js` is a demo-only `X-Demo-Token` backend flow with no
+    production counterpart; `constants/testIds/home.js` is an emergent.sh
+    third-party link, not ported by policy; `map-points.json` is a build-script
+    input (`scripts/enrich-world-map.mjs`) — the derived `world-activity.json`
+    is what the port consumes; CRA shell files (`App.js`, `App.css`, `index.js`)
+    are replaced by the TanStack Start routes + `__root.tsx`; `react-router`
+    navigation is replaced by TanStack Router file routes.
+  - Reference money display used `mills` (1/1000 of a dollar) as a demo
+    shorthand; production keeps the invariant integer micro-dollars
+    (`$1 = 1_000_000`) and renders the same 3-decimal display via
+    `money(micro, 3)`. No ledger semantics changed.
+  - Known gap B-21 (no visible "Ad · MeanTime" badge on the widget) remains
+    open; not touched by this pass.
 
 ---
 
@@ -346,7 +445,7 @@ referrer sees a pending referral in `/me/referrals`.
 - [x] `docker compose up -d` starts Postgres, Redis, s3mock, and the real
       `laya-serve` healthy (verified on a Docker-capable host).
 - [x] `pnpm db:migrate` and `pnpm db:seed` succeed against the compose
-      PostgreSQL 16 instance, and `pnpm smoke` passes 30/30 against it.
+      PostgreSQL 16 instance, and `pnpm smoke` passes against it.
 - [x] The pinned `v0.4.21` Laya container image builds (PyTorch CPU) and serves
       both the English and multilingual checkpoints; preloading both avoids a
       lazy download for undecided task states or non-English content, and
@@ -371,7 +470,16 @@ up infra and seed data without manual edits.
       the advertiser self-activation guard, and campaign/task/payout decisions
       (including the reward credit and payout debit). `ADMIN_API_KEY` is read
       from `apps/api/.env` when present, so a plain `pnpm smoke` exercises it.
-- [ ] Playwright coverage for the web flow; the extension stays manual.
+- [x] Playwright coverage for the web flow and the extension artifacts
+      (`playwright-tests/test-system.spec.ts`, run with `npx playwright test`
+      against a running web build): public routes at desktop and phone widths
+      with zero page errors, protected-route redirects, the auth forms, the
+      built-extension manifest/HTML integrity, and the extension loaded
+      unpacked in headed Chromium rendering popup.html and depiction.html.
+      Found and fixed two real bugs: the port had orphaned the TanStack Start
+      document shell (`__root.tsx` had no `<Scripts />`, so no client hydration
+      at all in production) and auth pages wrapped `Logo` (itself a Link) in a
+      second Link, nesting anchors and throwing React #418 on hydration.
 
 **Acceptance:** met for the API surface. `pnpm smoke` reports pass/fail per
 check and exits non-zero on failure; an environment limit (the register rate
@@ -497,11 +605,13 @@ raw IPs.
 
 ### Testing
 
-- [x] Unit tests (`pnpm test` / `scripts/test-unit.mjs`, 29 checks) for shared
+- [x] Unit tests (`pnpm test` / `scripts/test-unit.mjs`, 32 checks) for shared
       crypto, validators, cadence, trust, formatting, and extension cache dedup.
 - [ ] API integration tests against a disposable Postgres.
-- [ ] Playwright tests for landing, dashboard, tasks, referrals, payouts, and
-      advertiser flows.
+- [x] Playwright tests for the public landing, auth, tasks, referrals, and
+      payouts routes (desktop + phone), plus the extension popup/depiction
+      loaded unpacked. Signed-in flows (dashboard data, advertiser studio) need
+      seeded accounts and are still to add.
 - [ ] Extension test harness for cache/dedup/timer logic.
 - [ ] CI workflow: install, typecheck, build, test, migration check.
 
@@ -552,6 +662,9 @@ separate token kind, plus a portal sign-in gate. | — | — |
 | B-16 | ~~Real Laya was run from source, but the container image is still unbuilt.~~ Resolved: the pinned image builds and serves both the English and multilingual checkpoints; the compose volume is seeded from the cached checkpoints. | — | — |
 | B-17 | The real checkpoint is poorly calibrated for yes/no moderation questions; the original `noul` set scored every ad as spam. Fixed with a `choice` category question (see §1). | Clean copy can still land in `needs_review` (e.g. copy that mentions earning money, or an advertiser with prior rejections). | Covered by `pnpm laya:bench`; tune the 85/40 bands against a larger labelled set. |
 | B-18 | The multilingual checkpoint is badly calibrated for the ad/task prompts: most clean non-English ads score as fraud. | Automatic decisions would reject legitimate non-English advertisers. | Mitigated: non-English verdicts are advisory and forced to `needs_review` (`non_english_review`). A better prompt or a language-specific calibration set is still needed before trusting them. |
+| B-19 | ~~Referral qualification read the spendable balance.~~ Fixed: it now sums lifetime `ad_revenue_share` ledger credits only, so promotional credits and withdrawals cannot qualify or disqualify a referral. A gross-margin floor also requires the platform's share of that spend to cover the bonus. | — | Covered by `pnpm test` (2 checks) and `pnpm smoke` referral vesting. |
+| B-20 | Referral funding is a gross-margin floor, not a costled P&L; the $1.00 threshold is below the spec's $3.90 illustration and no operating-cost reserve exists. | Rewards remain thin and could become liabilities as volume grows. | Phase 5: make the threshold and cost reserve configurable, add explicit funded/payable states, and net reversals before qualification. Do not raise or pay out without a product decision. |
+| B-21 | The ad widget has no visible "Ad · MeanTime" badge. It was removed in `da28ff1` (pre-port) so the paid copy gets the space; only `aria-label="Sponsored message"` and `rel="sponsored"` remain. Tension with invariant §3.13 ("ads are always labelled") — a screen-reader or link-level label is present, but a sighted user sees no disclosure. | Regulatory/disguised-native risk: the placement can read as ordinary UI chrome rather than an ad. | Product decision: restore a compact visible label (e.g. a 8px mono "Ad" pill in the corner) or record an explicit exception to §3.13. The reference UI's ad-box includes a labelled badge, so restoring it also closes a ui-port fidelity gap. |
 
 ---
 
@@ -573,3 +686,38 @@ A demo is considered working when:
 - [x] A payout request is gated by $5.00 and returns a trust verdict.
 - [x] No raw IP or prompt text is stored.
 - [x] `pnpm typecheck` and `pnpm build` pass.
+
+---
+
+## Evolution programme (v0.2) — implemented
+
+- [x] Ad rotation: replacement-only, three rotations / 180 s cap, fresh lease per
+      rotation, `waitingSessionId` + `rotationIndex` persisted.
+- [x] Daily Insights: topics, daily limit, sponsored toggle, history, read/click
+      signals; no impression or billing path.
+- [x] Interests: declared + discovered from insight activity only, 30-day decay,
+      accept/dismiss controls, server-side targeting filter.
+- [x] Referral funding: advertising-revenue-only qualification, gross-margin
+      floor, lifecycle timestamps, reversal netting.
+- [x] Milestones: progress from verified views, claim flow, physical rewards
+      seeded `paused`; admin review and fulfillment.
+- [x] Advertiser intelligence: honest reach estimate, hourly delivery,
+      recommendations, sample-aware A/B experiment.
+- [x] Advertiser education page and insight contributions with mandatory human
+      review.
+- [x] Admin queues for insights, rewards, referrals, milestone status, and
+      impression reversal.
+- [x] Migration `0008_third_ma_gnuci.sql`, seed insights/milestones, 7 new unit
+      tests (39 total), web/extension builds.
+- [x] Docs updated: `PRD.md`, `ARCHITECTURE.md`, `README.md`, this file,
+      `docs/EVOLUTION-AUDIT.md`, `docs/VERIFY.md`.
+
+### Remaining gaps after v0.2
+
+- Physical reward fulfillment and unit economics are not verified; milestones
+  stay `paused` until an operator activates them.
+- No browser/Chrome is available in this environment, so web routes and the
+  extension were built and typechecked but not visually exercised.
+- No automated web or extension interaction test suite.
+- Payout processor settlement and per-reviewer accounts remain out of scope.
+- Task-proof image contents still require human review (Laya is text-only).

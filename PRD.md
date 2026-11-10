@@ -178,7 +178,8 @@ MeanTime should feel like a quiet utility, not an ad network:
 3. The referral is rejected if the new account shares a device fingerprint or
    salted IP hash with the referrer.
 4. The bonus remains `pending` until the referred user earns **$1.00** in
-   verified ad views.
+   qualifying verified advertising earnings (promotional credits, referral
+   bonuses, social-task rewards, and withdrawals do not count).
 5. When the threshold is crossed, the referrer receives **$0.50** from the
    platform's promotional liability account and the referral is marked paid.
 
@@ -288,7 +289,7 @@ MeanTime should feel like a quiet utility, not an ad network:
 |---|---|---|
 | REF-01 | Generate a stable referral code/link per user. | P0 |
 | REF-02 | Block self-referrals by device fingerprint and salted IP hash. | P0 |
-| REF-03 | Vest the $0.50 bonus only after $1.00 in verified views. | P0 |
+| REF-03 | Vest the $0.50 bonus only after $1.00 in qualifying verified advertising earnings (ledger source `ad_revenue_share`), with a gross-margin funding floor. | P0 |
 | REF-04 | Show total/pending/paid/earned referral stats. | P0 |
 | REF-05 | Social task reward of $0.10 on approval. | P0 |
 | REF-06 | Presigned screenshot upload with 15-minute expiry. | P0 |
@@ -454,3 +455,75 @@ MeanTime should feel like a quiet utility, not an ad network:
 7. How long should impression and fraud data be retained?
 8. What is the appeal path for a frozen payout or rejected task?
 9. Do advertisers need impression-level reporting, or are aggregates sufficient?
+
+---
+
+## 14. Growth surfaces (v0.2, implemented)
+
+These surfaces extend the wait-time ad product without changing the money
+invariants in §2. Every one of them preserves the 55/45 split, the
+5,000 ms verified view, the 75%-visible/focused-window requirement, and the
+single-use lease.
+
+### 14.1 Ad rotation
+
+A long generation may show more than one ad, but rotation is a **replacement**,
+never a stack. The current ad must settle (verified or dismissed) and be removed
+before the next lease is mounted. Rotation is capped at three per waiting
+session and 180 seconds per session; it stops when the response completes, the
+tab loses focus, pacing/snooze is active, or the session cap is reached. Each
+rotation is a fresh lease and a fresh impression with `rotationIndex > 0`, so it
+is paid, audited, and fraud-scored independently.
+
+### 14.2 Daily Insights
+
+Insights are short educational reads shown only when no ad is available. They
+never create an impression, lease, advertiser charge, CPVV billing event, or
+earning. Users choose topics, can disable sponsored insights, and set a daily
+limit; editorial insights are labelled separately from advertiser-contributed
+ones. Sponsored insights always carry a disclosure and a source attribution.
+
+### 14.3 Interests and targeting
+
+Interests are either **declared** by the user or **discovered** from MeanTime
+insight activity only (delivery, read, CTA click) with a 30-day decay. Prompt
+text, AI conversations, browser history, and third-party pages are never inputs.
+A single click cannot reach the targeting-confidence floor; only repeated
+engagement can. Users can review, keep, or dismiss discovered interests, and a
+dismissal is permanent until the user changes it.
+
+### 14.4 Revenue-backed referrals
+
+A referral bonus vests only after the referred user earns $1.00 from **verified
+advertising revenue share**, not from welcome, promo, task, or referral credits.
+The platform margin from that qualifying revenue must cover the bonus before it
+is reserved. Reversed impressions net out of qualifying earnings through
+negative adjustment entries. The lifecycle is persisted as pending → qualified →
+funded/payable → paid, with `fundedAt`/`payableAt` timestamps. There are no
+multi-level cascades.
+
+### 14.5 Milestones and rewards
+
+Milestones are based on lifetime verified views. Digital and physical rewards
+are supported; physical rewards are seeded `paused` until fulfillment and unit
+economics are verified, and a claim cannot be submitted while paused. Claims are
+reviewed by an operator and carry shipping details only for physical rewards.
+Rewards are recognition, not a replacement for the 55% earnings share.
+
+### 14.6 Advertiser intelligence and education
+
+Advertisers get an honest reach estimate (insufficient sample returns
+`insufficient_network_data`), hourly delivery, creative recommendations tied to
+observed completion/hover/CTR signals, and an A/B comparison that refuses to
+declare a winner below 100 views per side or below 90% confidence. Advertisers
+may submit educational insights, but these are free contributions: Laya is
+advisory, human review is mandatory, and no impression or billing is created.
+An advertiser education page documents inventory, verification, targeting,
+creative rules, and contribution policy.
+
+### 14.7 Moderation and privacy
+
+Policy checks still run before Laya, Laya failures still fail closed, and a
+classifier outage never auto-approves an insight or campaign. Raw IPs remain
+unavailable to these surfaces; targeting uses only user-selected or in-product
+interest signals.

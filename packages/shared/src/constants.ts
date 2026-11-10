@@ -136,3 +136,71 @@ export const PLATFORM_IDS = [
 ] as const;
 
 export type PlatformId = (typeof PLATFORM_IDS)[number];
+
+/**
+ * Rotation during a long generation. Rotation is a *replacement*, never a
+ * stack: the current ad must be settled and destroyed before the next lease is
+ * mounted. The interval is measured from the previous mount and only applies
+ * after that ad has been paid, so a rotation never discards a partial view.
+ */
+export const ROTATION = {
+  MIN_SESSION_AGE_MS: 15_000,
+  INTERVAL_MS: 15_000,
+  MAX_ROTATIONS: 3,
+  MAX_SESSION_MS: 180_000,
+} as const;
+
+/** Number of approved insights offered in a user's daily queue. */
+export const INSIGHT = {
+  DAILY_QUEUE: 5,
+  MAX_TOPICS: 32,
+  MAX_CONTENT_CHARS: 4_000,
+} as const;
+
+/**
+ * Centrally managed interest taxonomy. IDs are stable; labels are display
+ * only. Advertisers target IDs, never individual users.
+ */
+export const INTEREST_CATEGORIES = [
+  { id: "tech.ai", label: "AI / ML", group: "Technology" },
+  { id: "tech.programming", label: "Programming", group: "Technology" },
+  { id: "tech.devtools", label: "Developer tools", group: "Technology" },
+  { id: "tech.security", label: "Cybersecurity", group: "Technology" },
+  { id: "tech.cloud", label: "Cloud infrastructure", group: "Technology" },
+  { id: "tech.oss", label: "Open source", group: "Technology" },
+  { id: "tech.hardware", label: "Hardware", group: "Technology" },
+  { id: "science.physics", label: "Physics", group: "Science" },
+  { id: "science.math", label: "Mathematics", group: "Science" },
+  { id: "science.biology", label: "Biology", group: "Science" },
+  { id: "science.space", label: "Space", group: "Science" },
+  { id: "science.robotics", label: "Robotics", group: "Science" },
+  { id: "sports.cricket", label: "Cricket", group: "Sports" },
+  { id: "sports.football", label: "Football", group: "Sports" },
+  { id: "sports.basketball", label: "Basketball", group: "Sports" },
+  { id: "sports.tennis", label: "Tennis", group: "Sports" },
+  { id: "business.entrepreneurship", label: "Entrepreneurship", group: "Business" },
+  { id: "business.startups", label: "Startups", group: "Business" },
+  { id: "business.finance", label: "Finance", group: "Business" },
+  { id: "business.marketing", label: "Marketing", group: "Business" },
+  { id: "education.cs", label: "Computer science", group: "Education" },
+  { id: "education.engineering", label: "Engineering", group: "Education" },
+  { id: "education.history", label: "History", group: "Education" },
+  { id: "education.languages", label: "Languages", group: "Education" },
+] as const;
+
+export const INTEREST_IDS = INTEREST_CATEGORIES.map((c) => c.id);
+export type InterestId = (typeof INTEREST_CATEGORIES)[number]["id"];
+
+/**
+ * Reward programme. Physical milestones stay `paused` until fulfillment and
+ * unit economics are verified; the flow exists so progress and claims are
+ * never blocked on a schema change later.
+ */
+export const REWARD = {
+  BONUS_RATE_BPS: 500,
+  BONUS_EARNINGS_CAP_MICRO: 30_000_000,
+  BONUS_CAP_MICRO: 1_500_000,
+} as const;
+
+/** Operating-cost reserve subtracted from platform margin before referral funding. */
+export const REFERRAL_COST_RESERVE_MICRO = 0;

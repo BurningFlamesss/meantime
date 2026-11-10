@@ -57,7 +57,7 @@ API, web, extension) plus the money and privacy invariants. With the API
 running:
 
 ```bash
-pnpm smoke   # 30 checks: auth, moderation, 55% payout, referrals, reviewer
+pnpm smoke   # API checks: auth, moderation, 55% payout, referrals, reviewer
 ```
 
 It registers throwaway accounts, so point it at a dev database only. The
@@ -114,10 +114,13 @@ and terms.
 ## Growth & experimentation
 
 **Referrals.** Every user gets a referral link (`/referrals`). A $0.50 bonus
-vests for the referrer only when the referred user earns **$1.00 in verified
-ad views** — an account that signs up and never genuinely uses the product
-pays nothing, which makes bonus-farming unprofitable. Self-referrals are
-blocked by salted-IP-hash overlap and device-fingerprint match.
+vests for the referrer only when the referred user earns **$1.00 in qualifying
+verified advertising earnings** — ledger `ad_revenue_share` credits only, so
+welcome/promo credits and withdrawals cannot qualify it, and the platform's
+share of that spend must cover the reward. An account that signs up and never
+genuinely uses the product pays nothing, which makes bonus-farming
+unprofitable. Self-referrals are blocked by salted-IP-hash overlap and
+device-fingerprint match.
 
 **A/B creative testing.** Campaigners can add up to 2 extra variants (A/B/C)
 per campaign from the advertiser portal. Each variant is moderated by Laya
@@ -235,3 +238,25 @@ component reads, stores, or transmits prompt text.
 Hover is tracked only when intentional: a contiguous hover must last at least
 500ms before it accrues time, so the advertiser metric reflects real attention
 rather than pass-throughs on the way to a control.
+
+## Growth surfaces (v0.2)
+
+- **Rotation** — a long wait can replace a settled ad (never stack), capped at
+  three rotations and 180 seconds; each rotation is its own lease and impression.
+- **Daily Insights** — short educational reads when no ad is available, with
+  topic preferences, discovery controls, and history. Insights are never billed
+  and never create impressions or earnings.
+- **Interests** — declared by the user or inferred only from insight activity
+  (30-day decay); advertisers target categories, never individuals.
+- **Referrals** — bonuses vest only from the referred user's verified advertising
+  revenue, with a platform-margin funding floor and a persisted lifecycle.
+- **Milestones** — verified-view rewards with a claim/review flow; physical
+  rewards ship paused until fulfillment is verified.
+- **Advertiser intelligence** — reach estimates that say "insufficient data"
+  below a real sample, hourly delivery, creative recommendations, and an A/B
+  comparison that waits for significance.
+- **Education** — `/resources` documents inventory, verification, targeting,
+  creative rules, and the advertiser insight-contribution policy.
+
+New routes: `/insights`, `/rewards`, `/resources`; advertiser insight submission
+and intelligence panels live in `/advertiser`; review queues live in `/admin`.

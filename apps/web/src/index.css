@@ -1,62 +1,571 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650;700;750;800&family=JetBrains+Mono:wght@400;500;600&display=swap");
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Palette and base reset are copied from the reference design so the ported
+ * stylesheets (app/pages/responsive/refresh/workflow) render identically.
+ */
 @layer base {
-  html {
-    font-feature-settings: "ss01", "cv11";
-    -webkit-font-smoothing: antialiased;
+  :root {
+    --background: 240 10% 4%;
+    --foreground: 0 0% 96%;
+    --card: 240 10% 7%;
+    --card-foreground: 0 0% 96%;
+    --popover: 240 8% 8%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 160 84% 39%;
+    --primary-foreground: 240 10% 4%;
+    --secondary: 240 6% 12%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 240 6% 13%;
+    --muted-foreground: 240 5% 60%;
+    --accent: 240 6% 15%;
+    --accent-foreground: 0 0% 96%;
+    --destructive: 0 75% 60%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 6% 15%;
+    --input: 240 6% 19%;
+    --ring: 160 84% 39%;
+    --radius: 0.5rem;
+    --emerald: #10b981;
+    --cyan: #22d3ee;
+    --amber: #fbbf24;
+  }
+  * {
+    @apply border-border;
+    box-sizing: border-box;
   }
   body {
-    @apply bg-white text-neutral-900;
+    @apply bg-background text-foreground;
+    margin: 0;
+    font-family: "Inter", sans-serif;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
   }
-}
-
-@layer components {
-  /* One button system, three weights. */
-  .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium
-           transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2
-           focus-visible:outline-neutral-900 disabled:pointer-events-none disabled:opacity-50;
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
   }
-  .btn-primary {
-    @apply btn bg-neutral-900 text-white hover:bg-neutral-700;
+  button,
+  a,
+  input,
+  textarea {
+    outline-offset: 5px;
   }
-  .btn-outline {
-    @apply btn border border-neutral-300 text-neutral-900 hover:border-neutral-400 hover:bg-neutral-50;
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #10b981;
   }
-  .btn-ghost {
-    @apply btn text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900;
+  button {
+    cursor: pointer;
   }
-
-  /* Quiet surfaces — a card is a border and a radius, not a gradient. */
-  .card {
-    @apply rounded-xl border border-neutral-200 bg-white;
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
   }
-  .card-pad {
-    @apply card p-5;
+  a {
+    text-decoration: none;
+    color: inherit;
   }
-
-  .input {
-    @apply w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900
-           placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900;
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
   }
-  .label {
-    @apply mb-1.5 block text-sm font-medium text-neutral-700;
+  svg {
+    flex-shrink: 0;
   }
-
-  .badge {
-    @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium;
+  ::selection {
+    background: #10b98155;
+    color: #fff;
   }
-
-  /* Status dots — color is an accent, never the layout. */
-  .dot {
-    @apply inline-block h-1.5 w-1.5 rounded-full;
+  [data-debug-wrapper="true"] {
+    display: contents !important;
   }
 }
 
 @layer utilities {
-  .tabular {
-    font-variant-numeric: tabular-nums;
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+
+/*
+ * Production additions on top of the reference stylesheets. The advertiser
+ * credential gate has no counterpart in the reference UI (it is required by
+ * docs/VERIFY.md §6), so it reuses the studio's input language.
+ */
+.studio-auth {
+  max-width: 380px;
+  margin: 34px auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 30px 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(120deg, #151519, #101013);
+  color: #c2c2cc;
+  text-align: center;
+}
+.studio-auth > svg {
+  color: #10b981;
+  margin: 0 auto 6px;
+}
+.studio-auth h2 {
+  font-size: 17px;
+  font-weight: 550;
+  color: #f0f0f4;
+}
+.studio-auth p {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.6;
+  margin: 0;
+}
+.studio-auth input {
+  padding: 12px;
+  background: #131b17;
+  border: 1px solid #ffffff12;
+  border-radius: 4px;
+  color: #c8d8ce;
+  font-size: 12px;
+  width: 100%;
+}
+.studio-auth input::placeholder {
+  color: #5d7267;
+}
+.studio-auth-note {
+  margin-top: 40px;
+  text-align: center;
+  font-size: 11px;
+}
+
+/*
+ * Auth + utility pages (/sign-in, /sign-up, /tasks, /privacy, /terms,
+ * /resources, /verify-email). These routes have no counterpart in the
+ * reference UI; they reuse the reference surface/border/muted language
+ * (var(--line), var(--muted), #10b981 accent) so they sit inside the ported
+ * dark layout instead of the pre-port light Tailwind design.
+ */
+.auth-screen {
+  min-height: calc(100vh - 260px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+}
+.auth-card {
+  width: 100%;
+  max-width: 380px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(120deg, #151519, #101013);
+  padding: 30px 28px;
+}
+.auth-brand {
+  display: inline-flex;
+  margin-bottom: 18px;
+}
+.auth-card h1 {
+  font-size: 19px;
+  font-weight: 550;
+  color: #f0f0f4;
+  margin: 0 0 6px;
+}
+.auth-card > p {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 0 22px;
+  line-height: 1.6;
+}
+.auth-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.auth-label {
+  display: block;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #85858f;
+  margin-bottom: 7px;
+}
+.auth-input {
+  width: 100%;
+  padding: 12px;
+  background: #131b17;
+  border: 1px solid #ffffff12;
+  border-radius: 4px;
+  color: #c8d8ce;
+  font-size: 12px;
+  outline: none;
+}
+.auth-input::placeholder {
+  color: #5d7267;
+}
+.auth-input:focus {
+  border-color: #10b98166;
+  box-shadow: 0 0 0 3px #10b9810f;
+}
+.auth-hint {
+  margin: 6px 0 0;
+  font-size: 10px;
+  color: #62626d;
+}
+.auth-referral {
+  margin: 10px 0 0;
+  border: 1px solid #10b98133;
+  background: #10b98108;
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-size: 10px;
+  color: #9cc3b0;
+  line-height: 1.6;
+}
+.auth-error {
+  margin: 0;
+  border: 1px solid #f8717140;
+  background: #451b23;
+  border-radius: 4px;
+  padding: 10px 12px;
+  font-size: 11px;
+  color: #fda4af;
+  line-height: 1.6;
+}
+.auth-submit {
+  width: 100%;
+  margin-top: 4px;
+}
+.auth-switch {
+  margin: 18px 0 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+.auth-switch a,
+.auth-link {
+  color: #34d399;
+}
+.auth-switch a:hover,
+.auth-link:hover {
+  color: #10b981;
+}
+
+/* Long-form utility pages (privacy / terms / resources) */
+.doc-page {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 40px 32px 64px;
+}
+.doc-page .eyebrow {
+  margin-bottom: 8px;
+}
+.doc-page h1 {
+  font-size: 32px;
+  font-weight: 550;
+  color: #f0f0f4;
+  margin: 0 0 8px;
+}
+.doc-lede {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0 0 34px;
+  line-height: 1.7;
+  max-width: 620px;
+}
+.doc-section {
+  border-top: 1px solid var(--line);
+  padding: 26px 0;
+}
+.doc-section h2 {
+  font-size: 15px;
+  font-weight: 550;
+  color: #e4e4ec;
+  margin: 0 0 10px;
+}
+.doc-section p,
+.doc-section li {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #9a9aa5;
+}
+.doc-section p + p,
+.doc-section ul {
+  margin-top: 10px;
+}
+.doc-section ul {
+  padding-left: 18px;
+  list-style: none;
+}
+.doc-section li {
+  position: relative;
+  padding-left: 14px;
+  margin-top: 6px;
+}
+.doc-section li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: #10b981;
+}
+.doc-page a {
+  color: #34d399;
+}
+.doc-page a:hover {
+  color: #10b981;
+}
+
+/* Task center */
+.task-layout {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 40px 32px 64px;
+}
+.task-layout h1 {
+  font-size: 32px;
+  font-weight: 550;
+  color: #f0f0f4;
+  margin: 0;
+}
+.task-lede {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 6px 0 30px;
+  line-height: 1.7;
+}
+.task-form {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(120deg, #151519, #101013);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 34px;
+}
+.task-form h2 {
+  font-size: 14px;
+  font-weight: 550;
+  color: #e4e4ec;
+  margin: 0;
+}
+.task-form label {
+  display: block;
+}
+.task-form .auth-label {
+  color: #85858f;
+}
+.task-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.task-form select,
+.task-form input[type="url"] {
+  width: 100%;
+  padding: 12px;
+  background: #131b17;
+  border: 1px solid #ffffff12;
+  border-radius: 4px;
+  color: #c8d8ce;
+  font-size: 12px;
+  outline: none;
+}
+.task-form select:focus,
+.task-form input[type="url"]:focus {
+  border-color: #10b98166;
+  box-shadow: 0 0 0 3px #10b9810f;
+}
+.task-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px dashed #ffffff1a;
+  border-radius: 4px;
+  padding: 14px;
+  font-size: 11px;
+  color: #9a9aa5;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+.task-file:hover {
+  border-color: #10b98166;
+}
+.task-file input {
+  display: none;
+}
+.task-file .task-file-name {
+  color: #c8d8ce;
+}
+.task-form .button {
+  align-self: flex-start;
+}
+.task-note {
+  font-size: 10px;
+  color: #62626d;
+  line-height: 1.6;
+}
+.task-list h2 {
+  font-size: 14px;
+  font-weight: 550;
+  color: #e4e4ec;
+  margin: 0 0 6px;
+}
+.task-list > p {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 0 14px;
+}
+.task-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 1px solid var(--line);
+}
+.task-table th {
+  text-align: left;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #70707c;
+  padding: 12px 10px 10px;
+}
+.task-table td {
+  font-size: 12px;
+  color: #b4b4bf;
+  padding: 14px 10px;
+  border-top: 1px solid #ffffff08;
+  vertical-align: top;
+}
+.task-table a {
+  color: #34d399;
+}
+.task-table a:hover {
+  color: #10b981;
+}
+.task-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  border: 1px solid #ffffff14;
+  color: #9a9aa5;
+}
+.task-status.good {
+  border-color: #10b98140;
+  color: #34d399;
+  background: #10b98108;
+}
+.task-status.warn {
+  border-color: #fbbf2440;
+  color: #fbbf24;
+  background: #fbbf2408;
+}
+.task-status.bad {
+  border-color: #f8717140;
+  color: #fda4af;
+  background: #f8717108;
+}
+
+/* Resources CTA row (link-style section, not a card grid) */
+.resource-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.resource-cta p {
+  flex: 1 1 320px;
+  max-width: 560px;
+  margin: 0;
+}
+
+/* Verify-email */
+.verify-card {
+  max-width: 420px;
+  margin: 48px auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(120deg, #151519, #101013);
+  padding: 30px 28px;
+  text-align: center;
+}
+.verify-card h1 {
+  font-size: 19px;
+  font-weight: 550;
+  color: #f0f0f4;
+  margin: 0 0 8px;
+}
+.verify-card p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.7;
+  margin: 0 0 18px;
+}
+.verify-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.verify-state svg {
+  color: #10b981;
+}
+.verify-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  text-align: left;
+}
+.verify-form .auth-input {
+  background: #141418;
+}
+.verify-form .button {
+  width: 100%;
+}
+.verify-back {
+  margin-top: 20px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Spinner (uses the spin keyframes from app.css) */
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@media (max-width: 650px) {
+  .task-row {
+    grid-template-columns: 1fr;
+  }
+  .doc-page,
+  .task-layout {
+    padding: 32px 20px 48px;
   }
 }
