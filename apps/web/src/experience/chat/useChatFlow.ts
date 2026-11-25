@@ -4,6 +4,7 @@ import type { Creative } from "../components/AdBox";
 
 export interface ChatSettings {
   enabled: boolean;
+  pausedUntil?: number | null;
   mode: "ads" | "insights";
   placement: "thinking_indicator" | "above_composer";
   display_mode: "wait_time_only" | "persist_until_5s";
@@ -101,7 +102,8 @@ export function useChatFlow({
   const start = (prompt: string) => {
     if (flow.phase === "thinking" || flow.phase === "starting" || !prompt.trim()) return;
     const duration = campaign?.duration_seconds ?? 5;
-    const active = settings.enabled && settings.platforms.includes(platform);
+    const isPaused = !settings.enabled || (settings.pausedUntil != null && settings.pausedUntil > Date.now());
+    const active = !isPaused && settings.platforms.includes(platform);
     const kind = settings.mode === "insights" ? "insight" : "ad";
     const response = demoResponse(prompt);
     clear();

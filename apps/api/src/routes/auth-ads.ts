@@ -6,6 +6,7 @@ import {
   LEASE,
   EXTENSION_CACHE,
   prefetchRequestSchema,
+  validateLeasesRequestSchema,
   refreshTokenSchema,
   registerUserSchema,
   loginSchema,
@@ -15,6 +16,7 @@ import {
   type LeaseTokenPayload,
   type PrefetchedAd,
   type PrefetchResponse,
+  type ValidateLeasesResponse,
   type PacingState,
   WELCOME_BONUS_USD,
   sha256Hex,
@@ -453,10 +455,44 @@ export async function adsRoutes(app: FastifyInstance, ctx: AppContext) {
       // small a window starves the later filtering and returns a short batch.
       .limit(Math.min(200, count * 10));
 
+    // In-flight reservation quota: count unexpired, unconsumed active leases
+    // across all users. If a campaign has budget for 750 views, at most 750
+    // active leases can be in-flight at once. When unconsumed leases expire
+    // after TTL (X time), those unspent views immediately return to the
+    // eligible pool for other users.
+    const inFlightRows =
+      rows.length > 0
+        ? await ctx.db
+            .select({
+              campaignId: adLeases.campaignId,
+              count: sql<number>`count(*)`,
+            })
+            .from(adLeases)
+            .where(
+              and(
+                inArray(
+                  adLeases.campaignId,
+                  rows.map((r) => r.id),
+                ),
+                sql`${adLeases.consumedAt} IS NULL`,
+                gt(adLeases.expiresAt, new Date()),
+              ),
+            )
+            .groupBy(adLeases.campaignId)
+        : [];
+    const inFlightByCampaign = new Map<string, number>();
+    for (const r of inFlightRows) {
+      inFlightByCampaign.set(r.campaignId, Number(r.count));
+    }
+
     const interestIds = await loadTargetingInterests(ctx.db, auth.userId);
     const eligible = rows.filter((c) => {
-      if (c.spendDate === today && c.spentTodayMicro >= c.dailyBudgetMicro) return false;
-      if (c.totalBudgetMicro !== null && c.spentTotalMicro >= c.totalBudgetMicro) return false;
+      const inFlight = inFlightByCampaign.get(c.id) ?? 0;
+      const inFlightMicro = BigInt(inFlight) * c.cpiMicro;
+      const spentToday = c.spendDate === today ? c.spentTodayMicro : 0n;
+
+      if (spentToday + inFlightMicro >= c.dailyBudgetMicro) return false;
+      if (c.totalBudgetMicro !== null && c.spentTotalMicro + inFlightMicro >= c.totalBudgetMicro) return false;
       if (c.startsAt && c.startsAt.getTime() > Date.now()) return false;
       if (c.endsAt && c.endsAt.getTime() < Date.now()) return false;
       const interestTargets = (c.targetInterestCategories as string[]) ?? [];
@@ -536,6 +572,7 @@ export async function adsRoutes(app: FastifyInstance, ctx: AppContext) {
     }
 
     const ads: PrefetchedAd[] = [];
+    const leaseInserts: Array<typeof adLeases.$inferInsert> = [];
     for (const campaign of chosenCampaigns) {
       // A/B rotation: pick the base copy or an approved variant at random.
       const approvedVariants = variantsByCampaign.get(campaign.id) ?? [];
@@ -559,7 +596,7 @@ export async function adsRoutes(app: FastifyInstance, ctx: AppContext) {
         vid: pick?.id ?? undefined,
       };
       const leaseToken = await signLeaseToken(payload, ctx.env.LEASE_HMAC_SECRET);
-      await ctx.db.insert(adLeases).values({
+      leaseInserts.push({
         id: leaseId,
         userId: auth.userId,
         deviceId: device?.id ?? null,
@@ -589,7 +626,86 @@ export async function adsRoutes(app: FastifyInstance, ctx: AppContext) {
       });
     }
 
+    if (leaseInserts.length > 0) {
+      await ctx.db.insert(adLeases).values(leaseInserts);
+    }
+
     const response: PrefetchResponse = { ads, pacing: pacingState, serverTime: Date.now() };
     return response;
+  });
+
+  app.post("/ads/validate-leases", async (req, reply) => {
+    const auth = requireUser(req, reply, ctx.env.JWT_SECRET);
+    if (!auth?.userId) return;
+
+    const body = validateLeasesRequestSchema.parse(req.body);
+    if (body.leaseIds.length === 0) {
+      const empty: ValidateLeasesResponse = { validLeaseIds: [], staleLeaseIds: [] };
+      return empty;
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+
+    const leaseRows = await ctx.db
+      .select({
+        leaseId: adLeases.id,
+        campaignId: adLeases.campaignId,
+        expiresAt: adLeases.expiresAt,
+        consumedAt: adLeases.consumedAt,
+        campaignStatus: campaigns.status,
+        cpiMicro: campaigns.cpiMicro,
+        dailyBudgetMicro: campaigns.dailyBudgetMicro,
+        spentTodayMicro: campaigns.spentTodayMicro,
+        spendDate: campaigns.spendDate,
+        totalBudgetMicro: campaigns.totalBudgetMicro,
+        spentTotalMicro: campaigns.spentTotalMicro,
+      })
+      .from(adLeases)
+      .leftJoin(campaigns, eq(adLeases.campaignId, campaigns.id))
+      .where(and(inArray(adLeases.id, body.leaseIds), eq(adLeases.userId, auth.userId)));
+
+    const foundMap = new Map<string, (typeof leaseRows)[0]>();
+    for (const r of leaseRows) {
+      foundMap.set(r.leaseId, r);
+    }
+
+    const validLeaseIds: string[] = [];
+    const staleLeaseIds: string[] = [];
+
+    for (const id of body.leaseIds) {
+      const lease = foundMap.get(id);
+      if (!lease) {
+        staleLeaseIds.push(id);
+        continue;
+      }
+      // Stale if already consumed or expired
+      if (lease.consumedAt !== null || lease.expiresAt.getTime() <= now.getTime()) {
+        staleLeaseIds.push(id);
+        continue;
+      }
+      // Stale if campaign is no longer active (paused, exhausted, or rejected by admin)
+      if (lease.campaignStatus !== "active") {
+        staleLeaseIds.push(id);
+        continue;
+      }
+      // Stale if campaign budget has since been exhausted
+      const spentToday = lease.spendDate === today ? (lease.spentTodayMicro ?? 0n) : 0n;
+      const dailyCapReached = lease.dailyBudgetMicro ? spentToday >= lease.dailyBudgetMicro : false;
+      const totalCapReached =
+        lease.totalBudgetMicro !== null && lease.totalBudgetMicro !== undefined && lease.spentTotalMicro !== null && lease.spentTotalMicro !== undefined
+          ? lease.spentTotalMicro >= lease.totalBudgetMicro
+          : false;
+
+      if (dailyCapReached || totalCapReached) {
+        staleLeaseIds.push(id);
+        continue;
+      }
+
+      validLeaseIds.push(id);
+    }
+
+    const result: ValidateLeasesResponse = { validLeaseIds, staleLeaseIds };
+    return result;
   });
 }

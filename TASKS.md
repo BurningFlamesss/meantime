@@ -113,7 +113,10 @@ reserve, and insight content source. See audit §8.
       reviewer queue includes auto-rejected campaigns. Development builds keep
       the raw verdict visible for tuning.
 - [x] Clearer Laya ad prompt (artifact context, concrete categories, low
-      quality separated from fraud, legitimate-majority review floor).
+      quality separated from fraud, legitimate-majority review floor, severity risk integration).
+- [x] Bi-directional reviewer moderation overturn: approve auto-rejected items and reject active/approved items (with automatic in-flight lease revocation on rejection).
+- [x] In-flight lease reservation quota in prefetch preventing budget over-issuance (e.g. 750 views reserved for 750 users; unconsumed leases recycle after TTL expiration).
+- [x] Extension stale lease verification (`POST /ads/validate-leases` and `evictLeases`), ensuring cached ads are verified and revoked/expired ads are evicted before display.
 - [x] Telemetry batch ingestion with lease verification and single-use checks.
 - [x] PoHI, viewport threshold, cadence, and pacing enforcement.
 - [x] 55/45 revenue share through the ledger.
@@ -255,6 +258,14 @@ reserve, and insight content source. See audit §8.
 - [x] Verified the built extension in real Chromium against a ChatGPT-shaped
       fixture: mount under the new prompt, persist after a completed answer,
       earn at 5 s, flush telemetry, and credit 55% of the bid. Fixed a race
+- [x] Extension popup & Landing page simulation experience:
+      - Increased `.hero-chat-demo .chat-workspace` height to 640px to eliminate the inner conversation scrollbar on prompt submission and response completion.
+      - Enabled chat simulation submission for landing page visitors without requiring active session state.
+      - Unified the extension popup UI across `/extension` and the browser simulation popover via `<ExtensionPopupCard />`.
+      - Replaced the front view power switch with a turn-off icon + textual accordion ("Making time count" / "Taking a pause · X left" / "Turned off").
+      - Added explicit indefinite "Turn off (until turned on)" option in addition to timed options to prevent user deletion/uninstallation, with clear "Turn on" resumption.
+      - Implemented stackable pause durations (`5min`, `10min`, `30min`, `1hour`, `2hour`, and `custom`) with automatic re-enable upon expiration and live countdown ticker.
+      - Refined visual hierarchy, alignment, dark instrument surfaces, and eliminated header duplication in the configuration view; verified `SUPPORTED SITES` toggles for ChatGPT, Claude, Gemini, DeepSeek, and Grok.
       where a fast model's answer arriving during mount was treated as the
       baseline and rejected as `no_ai_mutation`.
 - [x] Task proofs are now verified in object storage at submit time (must
@@ -343,8 +354,9 @@ reserve, and insight content source. See audit §8.
     `[data-above-composer-portal]` attribute. Settings-tab observations
     (1) "Open payouts" verbosity vs reference "Payouts" and (2) theme select
     in overview vs settings were verified as intentional/not defects and left.
-  - Known gap B-21 (no visible "Ad · MeanTime" badge on the widget) remains
-    open; not touched by this pass.
+  - Resolved gap B-21: restored a compact 9px mono uppercase "Ad" badge
+    (`.mt-badge`) alongside the headline inside the widget's closed Shadow DOM
+    to satisfy invariant §3.13 ("Ads are text-only and always labelled").
 - [x] UI port completion (2026-11-10): every remaining reference file was
       given a production counterpart and the generated shadcn primitives were
       rewritten as typed TSX ports (36-file workflow; `pnpm typecheck` and
@@ -372,8 +384,9 @@ reserve, and insight content source. See audit §8.
     shorthand; production keeps the invariant integer micro-dollars
     (`$1 = 1_000_000`) and renders the same 3-decimal display via
     `money(micro, 3)`. No ledger semantics changed.
-  - Known gap B-21 (no visible "Ad · MeanTime" badge on the widget) remains
-    open; not touched by this pass.
+  - Resolved gap B-21: restored a compact 9px mono uppercase "Ad" badge
+    (`.mt-badge`) alongside the headline inside the widget's closed Shadow DOM
+    to satisfy invariant §3.13 ("Ads are text-only and always labelled").
 
 ---
 
@@ -541,11 +554,12 @@ raw IPs.
 
 ### Correctness and money
 
-- [x] Reconciliation job: assert every ledger transaction sums to zero (`pnpm db:check`).
+- [x] Reconciliation job: assert every ledger transaction sums to zero (`pnpm db:check`), plus programmatic operator reconciliation probe (`GET /admin/ledger/reconcile`).
 - [ ] Payout processor integration with idempotency keys and compensating
       entries on failure.
-- [ ] Payout state machine transitions (`requested → auditing → approved → paid`
-      or `rejected/frozen`) with audit log.
+- [x] Payout state machine transitions (`requested → auditing → approved → paid`
+      or `rejected/frozen`) with settlement endpoint (`POST /admin/payouts/:id/settle`),
+      admin listing (`GET /admin/payouts`), and audit logging.
 - [x] Campaign budget enforcement at telemetry time under a campaign row lock.
 - [x] Handle campaign exhaustion (`spentTodayMicro >= dailyBudgetMicro`) by
       pausing/exhausting status.
@@ -664,7 +678,7 @@ separate token kind, plus a portal sign-in gate. | — | — |
 | B-18 | The multilingual checkpoint is badly calibrated for the ad/task prompts: most clean non-English ads score as fraud. | Automatic decisions would reject legitimate non-English advertisers. | Mitigated: non-English verdicts are advisory and forced to `needs_review` (`non_english_review`). A better prompt or a language-specific calibration set is still needed before trusting them. |
 | B-19 | ~~Referral qualification read the spendable balance.~~ Fixed: it now sums lifetime `ad_revenue_share` ledger credits only, so promotional credits and withdrawals cannot qualify or disqualify a referral. A gross-margin floor also requires the platform's share of that spend to cover the bonus. | — | Covered by `pnpm test` (2 checks) and `pnpm smoke` referral vesting. |
 | B-20 | Referral funding is a gross-margin floor, not a costled P&L; the $1.00 threshold is below the spec's $3.90 illustration and no operating-cost reserve exists. | Rewards remain thin and could become liabilities as volume grows. | Phase 5: make the threshold and cost reserve configurable, add explicit funded/payable states, and net reversals before qualification. Do not raise or pay out without a product decision. |
-| B-21 | The ad widget has no visible "Ad · MeanTime" badge. It was removed in `da28ff1` (pre-port) so the paid copy gets the space; only `aria-label="Sponsored message"` and `rel="sponsored"` remain. Tension with invariant §3.13 ("ads are always labelled") — a screen-reader or link-level label is present, but a sighted user sees no disclosure. | Regulatory/disguised-native risk: the placement can read as ordinary UI chrome rather than an ad. | Product decision: restore a compact visible label (e.g. a 8px mono "Ad" pill in the corner) or record an explicit exception to §3.13. The reference UI's ad-box includes a labelled badge, so restoring it also closes a ui-port fidelity gap. |
+| B-21 | ~~The ad widget has no visible "Ad · MeanTime" badge.~~ Fixed: restored a compact 9px mono uppercase "Ad" badge (`.mt-badge`) alongside the headline inside the widget's closed Shadow DOM. Sighted users see an unambiguous "Ad" indicator, fully satisfying invariant §3.13 without consuming an extra row. | — | Covered by Playwright E2E and extension build. |
 
 ---
 
@@ -709,8 +723,21 @@ A demo is considered working when:
       impression reversal.
 - [x] Migration `0008_third_ma_gnuci.sql`, seed insights/milestones, 7 new unit
       tests (39 total), web/extension builds.
-- [x] Docs updated: `PRD.md`, `ARCHITECTURE.md`, `README.md`, this file,
-      `docs/EVOLUTION-AUDIT.md`, `docs/VERIFY.md`.
+- [x] Extension popup polish & landing simulator alignment:
+  - Custom duration input (`15 min Apply`) spans full width cleanly.
+  - Front view simplified by removing "Making time count" accordion.
+  - Settings view includes technical accordion for pause durations (5m, 10m, 30m, 1h, 2h, custom) and turn-off option.
+  - Quiet, instrument-grade status indicator tag (`ACTIVE`, `PAUSED · Xm`, `OFF`) without blinking dots or neon glows.
+  - Front overview includes quiet status bar when paused or off for 1-click resume/reactivation.
+  - Toggleable popover on landing page mounts the exact identical `ExtensionPopupCard` component and `#141418` styling from `/extension`, with outside-click / Escape dismissal and live platform synchronization.
+- [x] Navbar and profile dropdown hover polish:
+  - Underline UI brought tight to active links.
+  - Profile and audience switcher dropdown items feature emerald-accented subtle outline on hover.
+  - Hero chat simulation viewport height tuned to avoid unnecessary scrollbars.
+- [x] Landing hero electric lightning (`ThunderField.tsx`):
+  - Structured into a smooth, graceful V-shaped cradle using hyperbolic vertex smoothing (`yCenter = h * 0.76`, `yEdge = h * 0.20`), keeping the hero headline, paragraph, and CTA buttons completely unhampered and easy to read.
+  - Eliminated artificial center pinch while maintaining a continuous traveling waveform across the entire horizontal field.
+  - Enhanced electrical power and luminance: 42 strands, multi-octave harmonic micro-arcs, deeper emerald ambient bloom (blur 34-44), and crisp luminous center filaments.
 
 ### Remaining gaps after v0.2
 

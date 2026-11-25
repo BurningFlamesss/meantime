@@ -2,6 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { ApiError, api, setToken } from "./api";
+import { useStore } from "../experience/store";
 import { Logo } from "../experience/components/Brand";
 
 interface AuthResponse {
@@ -21,6 +22,7 @@ export function AuthForm({
   referralCode?: string;
 }) {
   const navigate = useNavigate();
+  const { refresh } = useStore();
   const registering = mode === "sign-up";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -41,6 +43,10 @@ export function AuthForm({
         },
       });
       setToken(res.accessToken);
+      // The store mounted while signed out, so it still holds `signedIn:
+      // false`. Refresh before navigating or `Protected` bounces straight
+      // back to /sign-in and the form appears to do nothing.
+      await refresh();
       await navigate({ to: "/dashboard" });
     } catch (err) {
       if (err instanceof ApiError) {

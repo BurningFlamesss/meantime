@@ -234,3 +234,5 @@ async function init(): Promise<void> {
     footerNote.append(link);
   }
 }
+
+void init();

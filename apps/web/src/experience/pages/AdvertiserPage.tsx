@@ -11,8 +11,6 @@ import {
   ArrowUpRight,
   Plus,
   Trash2,
-  PenLine,
-  LayoutList,
   Building2,
   LogOut,
 } from "lucide-react";
@@ -186,7 +184,6 @@ export function AdvertiserPage() {
   const [variant, setVariant] = useState(0);
   const [platform, setPlatform] = useState("ChatGPT");
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<"canvas" | "form">("canvas");
   const [previewRunning, setPreviewRunning] = useState(false);
 
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -701,29 +698,14 @@ export function AdvertiserPage() {
                 </button>
               ))}
             </div>
-            <div className="editor-mode-switch">
-              <button
-                type="button"
-                className={mode === "canvas" ? "selected" : ""}
-                data-testid="editor-mode-canvas"
-                onClick={() => setMode("canvas")}
-              >
-                <PenLine size={13} />
-                On canvas
-              </button>
-              <button
-                type="button"
-                className={mode === "form" ? "selected" : ""}
-                data-testid="editor-mode-form"
-                onClick={() => setMode("form")}
-              >
-                <LayoutList size={13} />
-                Visual form
-              </button>
-            </div>
           </div>
 
-          {mode === "form" && <CreativeFields creative={creative} onChange={edit} />}
+          <CreativeFields
+            creative={creative}
+            onChange={edit}
+            link={campaign.url}
+            onLinkChange={(url) => change({ url })}
+          />
 
           <div className="studio-host-select">
             <span>HOST PREVIEW</span>
@@ -749,8 +731,6 @@ export function AdvertiserPage() {
             platform={platform}
             campaign={campaign}
             variantIndex={variant}
-            editable
-            onCreativeChange={edit}
             previewAlways
             showPopup={false}
             onActivity={setPreviewRunning}
@@ -773,17 +753,6 @@ export function AdvertiserPage() {
               CTA <b className="mono">{creative.cta.length}/20</b>
             </span>
           </div>
-
-          <label className="destination-bar">
-            <ArrowUpRight size={14} />
-            <input
-              aria-label="Ad destination URL"
-              data-testid="campaign-destination-url"
-              value={campaign.url}
-              onChange={(e) => change({ url: e.target.value })}
-            />
-            <span>DESTINATION URL</span>
-          </label>
 
           <div className="studio-bottom-note">
             <span>Creative variants · No traffic assignment</span>

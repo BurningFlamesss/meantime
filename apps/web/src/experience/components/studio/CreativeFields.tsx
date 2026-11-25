@@ -1,4 +1,4 @@
-import { Type, AlignLeft, MousePointer2 } from "lucide-react";
+import { Type, AlignLeft, MousePointer2, Link2 } from "lucide-react";
 import type { Creative } from "../AdBox";
 
 const fields = [
@@ -12,9 +12,14 @@ type FieldKey = (typeof fields)[number][0];
 export function CreativeFields({
   creative,
   onChange,
+  link,
+  onLinkChange,
 }: {
   creative: Creative;
   onChange: (key: keyof Creative, value: string) => void;
+  /** Destination URL lives on the campaign, not the creative variant. */
+  link?: string;
+  onLinkChange?: (value: string) => void;
 }) {
   return (
     <div className="visual-creative-form" data-testid="visual-creative-form">
@@ -47,6 +52,28 @@ export function CreativeFields({
           )}
         </label>
       ))}
+      {onLinkChange && (
+        <label>
+          <div>
+            <span>
+              <Link2 size={13} />
+              Link
+            </span>
+            <small className="mono" data-testid="visual-link-count">
+              {(link ?? "").length}/512
+            </small>
+          </div>
+          <input
+            type="url"
+            inputMode="url"
+            placeholder="https://example.com"
+            data-testid="visual-link"
+            value={link ?? ""}
+            onChange={(e) => onLinkChange(e.target.value)}
+            maxLength={512}
+          />
+        </label>
+      )}
     </div>
   );
 }

@@ -26,6 +26,7 @@ import { Route as SimulatorRouteImport } from './routes/simulator'
 import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
+import { Route as AdvertiserIndexRouteImport } from './routes/advertiser.index'
 import { Route as AdvertiserAnalyticsRouteImport } from './routes/advertiser.analytics'
 import { Route as RCodeRouteImport } from './routes/r.$code'
 
@@ -114,6 +115,11 @@ const VerifyEmailRoute = VerifyEmailRouteImport.update({
   path: '/verify-email',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdvertiserIndexRoute = AdvertiserIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdvertiserRoute,
+} as any)
 const AdvertiserAnalyticsRoute = AdvertiserAnalyticsRouteImport.update({
   id: '/analytics',
   path: '/analytics',
@@ -145,11 +151,11 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof VerifyEmailRoute
   '/advertiser/analytics': typeof AdvertiserAnalyticsRoute
   '/r/$code': typeof RCodeRoute
+  '/advertiser/': typeof AdvertiserIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/advertiser': typeof AdvertiserRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/extension': typeof ExtensionRoute
   '/insights': typeof InsightsRoute
@@ -166,6 +172,7 @@ export interface FileRoutesByTo {
   '/verify-email': typeof VerifyEmailRoute
   '/advertiser/analytics': typeof AdvertiserAnalyticsRoute
   '/r/$code': typeof RCodeRoute
+  '/advertiser': typeof AdvertiserIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -188,6 +195,7 @@ export interface FileRoutesById {
   '/verify-email': typeof VerifyEmailRoute
   '/advertiser/analytics': typeof AdvertiserAnalyticsRoute
   '/r/$code': typeof RCodeRoute
+  '/advertiser/': typeof AdvertiserIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -211,11 +219,11 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/advertiser/analytics'
     | '/r/$code'
+    | '/advertiser/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/admin'
-    | '/advertiser'
     | '/dashboard'
     | '/extension'
     | '/insights'
@@ -232,6 +240,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/advertiser/analytics'
     | '/r/$code'
+    | '/advertiser'
   id:
     | '__root__'
     | '/'
@@ -253,6 +262,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/advertiser/analytics'
     | '/r/$code'
+    | '/advertiser/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -397,6 +407,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VerifyEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/advertiser/': {
+      id: '/advertiser/'
+      path: '/'
+      fullPath: '/advertiser/'
+      preLoaderRoute: typeof AdvertiserIndexRouteImport
+      parentRoute: typeof AdvertiserRoute
+    }
     '/advertiser/analytics': {
       id: '/advertiser/analytics'
       path: '/analytics'
@@ -416,10 +433,12 @@ declare module '@tanstack/react-router' {
 
 interface AdvertiserRouteChildren {
   AdvertiserAnalyticsRoute: typeof AdvertiserAnalyticsRoute
+  AdvertiserIndexRoute: typeof AdvertiserIndexRoute
 }
 
 const AdvertiserRouteChildren: AdvertiserRouteChildren = {
   AdvertiserAnalyticsRoute: AdvertiserAnalyticsRoute,
+  AdvertiserIndexRoute: AdvertiserIndexRoute,
 }
 
 const AdvertiserRouteWithChildren = AdvertiserRoute._addFileChildren(

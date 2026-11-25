@@ -160,6 +160,19 @@ export function mergeCachedAds(incoming: PrefetchedAd[]): Promise<void> {
   });
 }
 
+/** Evict stale or revoked leases from the cache. */
+export function evictLeases(leaseIds: string[]): Promise<void> {
+  const set = new Set(leaseIds);
+  if (set.size === 0) return Promise.resolve();
+  return serial(async () => {
+    const pool = await getCachedAds();
+    const remaining = pool.filter((a) => !set.has(a.leaseId));
+    if (remaining.length !== pool.length) {
+      await setCachedAds(remaining);
+    }
+  });
+}
+
 /** Return an ad whose widget failed to mount so its lease is not wasted. */
 export function requeueAd(ad: PrefetchedAd): Promise<void> {
   return serial(async () => {

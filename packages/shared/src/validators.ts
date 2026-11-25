@@ -62,6 +62,10 @@ export const prefetchRequestSchema = z.object({
   excludeCampaignIds: z.array(z.string().uuid()).max(50).default([]),
 });
 
+export const validateLeasesRequestSchema = z.object({
+  leaseIds: z.array(z.string().uuid()).min(1).max(100),
+});
+
 /**
  * Ads and task proofs must point at a normal web page. Zod's `.url()` accepts
  * any scheme (`javascript:`, `data:`, `file:`), which would let a campaign send

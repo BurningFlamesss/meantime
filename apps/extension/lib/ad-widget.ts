@@ -134,6 +134,30 @@ const CSS = `
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mt-badge {
+  flex: none;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  opacity: 0.7;
+  line-height: 1.1;
+  display: inline-block;
+}
+
+.mt-headline-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mt-body {
@@ -360,7 +384,14 @@ export class AdWidget {
     main.className = "mt-main";
     const headline = document.createElement("p");
     headline.className = "mt-headline";
-    headline.textContent = ad.headline;
+    const badge = document.createElement("span");
+    badge.className = "mt-badge";
+    badge.textContent = "Ad";
+    badge.setAttribute("aria-hidden", "true");
+    const headlineText = document.createElement("span");
+    headlineText.className = "mt-headline-text";
+    headlineText.textContent = ad.headline;
+    headline.append(badge, headlineText);
     const body = document.createElement("p");
     body.className = "mt-body";
     body.textContent = ad.bodyText;

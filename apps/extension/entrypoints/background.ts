@@ -4,8 +4,9 @@ import {
   type PrefetchedAd,
   type PrefetchResponse,
   type TelemetryBatchResponse,
+  type ValidateLeasesResponse,
 } from "@meantime/shared";
-import { cacheSize, getCachedAds, mergeCachedAds, requeueAd, takeAd } from "../lib/ad-cache";
+import { cacheSize, evictLeases, getCachedAds, mergeCachedAds, requeueAd, takeAd } from "../lib/ad-cache";
 import { ApiError, apiFetch } from "../lib/api-client";
 import {
   ackBatch,
@@ -49,7 +50,10 @@ class MeanTimeBackground {
     });
 
     chrome.alarms.onAlarm.addListener((alarm) => {
-      if (alarm.name === FLUSH_ALARM) void this.flushTelemetry();
+      if (alarm.name === FLUSH_ALARM) {
+        void this.flushTelemetry();
+        void this.validateCachedAds();
+      }
     });
 
     chrome.idle.onStateChanged.addListener((state) => {
@@ -145,10 +149,38 @@ class MeanTimeBackground {
       case "prefetch_now":
         await this.prefetchIfNeeded(true);
         return null;
+      case "validate_cache":
+        return { removed: await this.validateCachedAds() };
       case "cache_status":
         return { size: await cacheSize(), pending: await pendingCount() };
       default:
         return null;
+    }
+  }
+
+  /**
+   * Validate cached leases with the API and evict any that have become stale,
+   * expired, consumed on another tab, or whose campaign was paused, exhausted,
+   * or revoked by an administrator.
+   */
+  private async validateCachedAds(): Promise<number> {
+    const identity = await storageGet<Identity | null>(STORAGE_KEYS.IDENTITY, null);
+    if (!identity) return 0;
+    try {
+      const pool = await getCachedAds();
+      if (pool.length === 0) return 0;
+      const res = await apiFetch<ValidateLeasesResponse>("/ads/validate-leases", {
+        method: "POST",
+        json: { leaseIds: pool.map((a) => a.leaseId) },
+      });
+      if (res.staleLeaseIds && res.staleLeaseIds.length > 0) {
+        await evictLeases(res.staleLeaseIds);
+        return res.staleLeaseIds.length;
+      }
+      return 0;
+    } catch {
+      // Fail silent: if offline or API unreachable, rely on local expiration
+      return 0;
     }
   }
 
@@ -162,6 +194,7 @@ class MeanTimeBackground {
     if (settings.snoozedUntil === PAUSE_UNTIL_RESTART) {
       await saveSettings({ snoozedUntil: 0 });
     }
+    await this.validateCachedAds();
     await this.prefetchIfNeeded(true);
   }
 
@@ -176,6 +209,7 @@ class MeanTimeBackground {
     // every prompt while the cache is empty.
     if (await this.prefetchCooldownActive()) return;
     try {
+      await this.validateCachedAds();
       const pool = await getCachedAds();
       const res = await apiFetch<PrefetchResponse>("/ads/prefetch", {
         method: "POST",
@@ -208,6 +242,7 @@ class MeanTimeBackground {
     if (!(await this.acquireLock(PREFETCH_LOCK_KEY, 30_000))) return;
 
     try {
+      await this.validateCachedAds();
       const settings = await getSettings();
       const lastPlatform = await storageGet<string | null>(LAST_PLATFORM_KEY, null);
       const count = EXTENSION_CACHE.PREFETCH_BATCH_SIZE;

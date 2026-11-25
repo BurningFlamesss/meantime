@@ -140,6 +140,11 @@ export interface PrefetchResponse {
   serverTime: number;
 }
 
+export interface ValidateLeasesResponse {
+  validLeaseIds: string[];
+  staleLeaseIds: string[];
+}
+
 export interface PacingState {
   tier: 1 | 2 | 3;
   /** Ads remaining this hour in the current tier. -1 when capped out. */

@@ -3,11 +3,13 @@ import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import {
+  adLeases,
   campaigns,
   campaignVariants,
   impressions,
   insights,
   insightReviews,
+  ledgerEntries,
   payoutDestinations,
   payoutRequests,
   referrals,
@@ -24,6 +26,10 @@ import { rateLimit } from "../rate-limit.js";
 
 const reviewSchema = z.object({
   decision: z.enum(["approve", "reject"]),
+  notes: z.string().max(500).optional(),
+});
+const settlePayoutSchema = z.object({
+  processorReference: z.string().min(1).max(255),
   notes: z.string().max(500).optional(),
 });
 const milestoneStatusSchema = z.object({
@@ -64,6 +70,20 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get("/admin/queue", async (req, reply) => {
     if (!guard(req, reply)) return;
 
+    const query = (req.query ?? {}) as { filter?: string };
+    const campaignWhere =
+      query.filter === "active"
+        ? eq(campaigns.status, "active")
+        : query.filter === "rejected"
+          ? eq(campaigns.status, "rejected")
+          : query.filter === "all"
+            ? undefined
+            : or(
+                eq(campaigns.status, "draft"),
+                eq(campaigns.moderationDecision, "needs_review"),
+                eq(campaigns.moderationDecision, "auto_rejected"),
+              );
+
     const [campaignRows, variantRows, taskRows, payoutRows] = await Promise.all([
       ctx.db
         .select({
@@ -80,16 +100,10 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
           createdAt: campaigns.createdAt,
         })
         .from(campaigns)
-        // Everything that is not auto-approved is visible to a reviewer,
-        // including auto-rejected copy. Advertisers never see a raw rejection
-        // as an error; the campaign waits here in the "Under review" section.
-        .where(
-          or(
-            eq(campaigns.status, "draft"),
-            eq(campaigns.moderationDecision, "needs_review"),
-            eq(campaigns.moderationDecision, "auto_rejected"),
-          ),
-        )
+        // By default, everything that is not auto-approved is visible to a reviewer,
+        // including auto-rejected copy. `filter=active|rejected|all` lets admins inspect
+        // and overturn any decision in either direction.
+        .where(campaignWhere)
         .limit(50),
       ctx.db
         .select({
@@ -147,6 +161,38 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
     };
   });
 
+  app.get("/admin/campaigns", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const query = (req.query ?? {}) as { status?: string; decision?: string; limit?: string };
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+
+    const conditions = [];
+    if (query.status) conditions.push(eq(campaigns.status, query.status as any));
+    if (query.decision) conditions.push(eq(campaigns.moderationDecision, query.decision as any));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const rows = await ctx.db
+      .select({
+        id: campaigns.id,
+        name: campaigns.name,
+        headline: campaigns.headline,
+        bodyText: campaigns.bodyText,
+        ctaText: campaigns.ctaText,
+        targetUrl: campaigns.targetUrl,
+        status: campaigns.status,
+        moderationDecision: campaigns.moderationDecision,
+        moderationScore: campaigns.moderationScore,
+        moderationReasons: campaigns.moderationReasons,
+        createdAt: campaigns.createdAt,
+      })
+      .from(campaigns)
+      .where(whereClause)
+      .orderBy(desc(campaigns.createdAt))
+      .limit(limit);
+
+    return { campaigns: rows };
+  });
+
   app.post("/admin/campaigns/:id/review", async (req, reply) => {
     if (!guard(req, reply)) return;
     const { id } = req.params as { id: string };
@@ -172,10 +218,18 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
       .where(eq(campaigns.id, id))
       .returning();
 
+    // If an active campaign was overturned to rejected, immediately expire all in-flight unconsumed leases!
+    if (!approve) {
+      await ctx.db
+        .update(adLeases)
+        .set({ expiresAt: new Date() })
+        .where(and(eq(adLeases.campaignId, id), sql`${adLeases.consumedAt} IS NULL`));
+    }
+
     await logFraud(ctx.db, {
       severity: "info",
       rule: approve ? "admin_campaign_approved" : "admin_campaign_rejected",
-      detail: { campaignId: id, notes: note ?? null },
+      detail: { campaignId: id, notes: note ?? null, previousStatus: existing.status, previousDecision: existing.moderationDecision },
     });
     return updated;
   });
@@ -209,7 +263,7 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
     await logFraud(ctx.db, {
       severity: "info",
       rule: approve ? "admin_variant_approved" : "admin_variant_rejected",
-      detail: { variantId: id, campaignId: existing.campaignId, notes: note ?? null },
+      detail: { variantId: id, campaignId: existing.campaignId, notes: note ?? null, previousDecision: existing.moderationDecision },
     });
     return updated;
   });
@@ -221,7 +275,6 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
 
     const [existing] = await ctx.db.select().from(socialTasks).where(eq(socialTasks.id, id)).limit(1);
     if (!existing) return reply.code(404).send({ error: "not_found" });
-    if (existing.status !== "pending") return reply.code(409).send({ error: "already_reviewed" });
 
     const approve = body.decision === "approve";
     const note = body.notes?.trim();
@@ -234,11 +287,12 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
           reviewerNotes: note ?? null,
           reviewedAt: new Date(),
         })
-        .where(and(eq(socialTasks.id, id), eq(socialTasks.status, "pending")))
+        .where(eq(socialTasks.id, id))
         .returning();
       if (!task) return null;
 
-      if (approve) {
+      // Transition from unapproved/pending/rejected to approved: post reward credit
+      if (approve && existing.status !== "approved") {
         await postTransfer(tx, {
           entryType: "social_task_reward",
           from: ACCOUNTS.platformPromoLiability,
@@ -249,15 +303,26 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
           memo: "Social task approved by reviewer",
         });
       }
+      // Transition from approved to rejected: reverse reward debit
+      else if (!approve && existing.status === "approved") {
+        await postTransfer(tx, {
+          entryType: "social_task_reward",
+          from: ACCOUNTS.user(task.userId),
+          to: ACCOUNTS.platformPromoLiability,
+          amountMicro: task.rewardMicro,
+          referenceType: "social_task",
+          referenceId: task.id,
+          memo: "Social task reversed/rejected by reviewer",
+        });
+      }
       return task;
     });
-    if (!updated) return reply.code(409).send({ error: "already_reviewed" });
 
     await logFraud(ctx.db, {
       userId: existing.userId,
       severity: "info",
       rule: approve ? "admin_task_approved" : "admin_task_rejected",
-      detail: { taskId: id, notes: note ?? null },
+      detail: { taskId: id, notes: note ?? null, previousStatus: existing.status },
     });
     return updated;
   });
@@ -358,6 +423,82 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
       detail: { payoutId: id, amountMicro: existing.amountMicro.toString(), notes: note ?? null },
     });
     return outcome.request;
+  });
+
+  app.get("/admin/payouts", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const query = (req.query ?? {}) as { status?: string; limit?: string };
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+
+    const whereClause =
+      query.status && query.status !== "all"
+        ? eq(payoutRequests.status, query.status as any)
+        : undefined;
+
+    const rows = await ctx.db
+      .select({
+        id: payoutRequests.id,
+        userId: payoutRequests.userId,
+        userEmail: users.email,
+        amountMicro: payoutRequests.amountMicro,
+        status: payoutRequests.status,
+        method: payoutDestinations.method,
+        addressDisplay: payoutDestinations.addressDisplay,
+        processorReference: payoutRequests.processorReference,
+        trustScoreAtRequest: payoutRequests.trustScoreAtRequest,
+        failureReason: payoutRequests.failureReason,
+        requestedAt: payoutRequests.requestedAt,
+        resolvedAt: payoutRequests.resolvedAt,
+      })
+      .from(payoutRequests)
+      .leftJoin(users, eq(payoutRequests.userId, users.id))
+      .leftJoin(payoutDestinations, eq(payoutRequests.destinationId, payoutDestinations.id))
+      .where(whereClause)
+      .orderBy(desc(payoutRequests.requestedAt))
+      .limit(limit);
+
+    return { payouts: rows };
+  });
+
+  app.post("/admin/payouts/:id/settle", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const { id } = req.params as { id: string };
+    const body = settlePayoutSchema.parse(req.body);
+
+    const [existing] = await ctx.db
+      .select()
+      .from(payoutRequests)
+      .where(eq(payoutRequests.id, id))
+      .limit(1);
+    if (!existing) return reply.code(404).send({ error: "not_found" });
+    if (existing.status !== "approved" && existing.status !== "auditing") {
+      return reply.code(409).send({ error: "payout_not_in_settleable_state", status: existing.status });
+    }
+
+    const [updated] = await ctx.db
+      .update(payoutRequests)
+      .set({
+        status: "paid",
+        processorReference: body.processorReference.trim(),
+        resolvedAt: new Date(),
+        failureReason: null,
+      })
+      .where(eq(payoutRequests.id, id))
+      .returning();
+
+    await logFraud(ctx.db, {
+      userId: existing.userId,
+      severity: "info",
+      rule: "admin_payout_settled",
+      detail: {
+        payoutId: id,
+        amountMicro: existing.amountMicro.toString(),
+        processorReference: body.processorReference.trim(),
+        notes: body.notes?.trim() ?? null,
+      },
+    });
+
+    return updated;
   });
 
   /* -------------------- advertiser educational insights ------------------ */
@@ -580,5 +721,58 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
       detail: { impressionId: id, earnedMicro: earnedMicro.toString() },
     });
     return reversed;
+  });
+
+  /* -------------------- double-entry ledger reconciliation ---------------- */
+
+  app.get("/admin/ledger/reconcile", async (req, reply) => {
+    if (!guard(req, reply)) return;
+
+    const [overall] = await ctx.db
+      .select({ total: sql<string>`coalesce(sum(${ledgerEntries.amountMicro}), 0)` })
+      .from(ledgerEntries);
+    const total = BigInt(overall?.total ?? "0");
+
+    const byType = await ctx.db
+      .select({
+        entryType: ledgerEntries.entryType,
+        entries: sql<number>`count(*)`,
+        total: sql<string>`sum(${ledgerEntries.amountMicro})`,
+      })
+      .from(ledgerEntries)
+      .groupBy(ledgerEntries.entryType)
+      .orderBy(ledgerEntries.entryType);
+
+    const unbalanced = await ctx.db
+      .select({
+        referenceType: ledgerEntries.referenceType,
+        referenceId: ledgerEntries.referenceId,
+        count: sql<number>`count(*)`,
+        total: sql<string>`sum(${ledgerEntries.amountMicro})`,
+      })
+      .from(ledgerEntries)
+      .groupBy(ledgerEntries.referenceType, ledgerEntries.referenceId)
+      .having(sql`sum(${ledgerEntries.amountMicro}) <> 0`);
+
+    const balanced = total === 0n && unbalanced.length === 0;
+    const totalEntries = byType.reduce((acc, row) => acc + Number(row.entries), 0);
+
+    const payload = {
+      balanced,
+      totalEntries,
+      overallSumMicro: total.toString(),
+      unbalancedGroupCount: unbalanced.length,
+      unbalancedGroups: unbalanced,
+      byType: byType.map((r) => ({
+        entryType: r.entryType,
+        count: Number(r.entries),
+        totalMicro: r.total,
+      })),
+    };
+
+    if (!balanced) {
+      return reply.code(409).send(payload);
+    }
+    return payload;
   });
 }

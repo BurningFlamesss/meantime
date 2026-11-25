@@ -9,7 +9,7 @@ import {
 } from "react";
 import { INTEREST_CATEGORIES, type ExperienceState } from "@meantime/shared";
 import { toast } from "sonner";
-import { api, clearToken, getToken } from "../lib/api";
+import { ApiError, api, clearToken, getToken } from "../lib/api";
 import { PLATFORM_ID_BY_LABEL, PLATFORM_LABEL_BY_ID } from "./content";
 
 export interface ProfileView {
@@ -297,9 +297,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ]);
       setState(mapState(raw, rewards));
       setError(false);
-    } catch {
-      setError(true);
-      setState(null);
+    } catch (err) {
+      // A stored token that no longer maps to a live account (expired,
+      // revoked, or the database was reset) must behave like a signed-out
+      // session. Leaving `signedIn` true with a null state made every
+      // protected page bail out to an empty <main>.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+        clearToken();
+        setSignedIn(false);
+        setState(null);
+        setError(false);
+      } else {
+        setError(true);
+        setState(null);
+      }
     } finally {
       setLoading(false);
     }

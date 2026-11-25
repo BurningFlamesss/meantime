@@ -114,14 +114,12 @@ function probabilityOf(judgement: LayaJudgement, key: string): number {
  * landing page, and that ordinary marketing language is allowed.
  */
 const AD_CONTEXT =
-  "Context: this is a short, clearly labelled sponsored text line (an 'Ad') " +
-  "shown to a consenting user in a browser extension while they wait for an AI " +
-  "assistant. It is not an email, a pop-up, or a full web page. It has one " +
-  "headline, one short body line, a button label, and a destination URL that " +
-  "belongs to the advertiser. Small software, developer-tool, course, and " +
-  "product ads are normally legitimate. Confident, salesy, or superlative " +
-  "marketing wording is not by itself deceptive. Judge the substance: is the " +
-  "offer honest, or is it misleading or criminal?";
+  "Context: This is a short, clearly labelled sponsored text line (an 'Ad') " +
+  "shown to a user in a browser extension while they wait for an AI assistant. " +
+  "Legitimate ads promote real software, developer tools, coffee, courses, or " +
+  "everyday products with plausible claims. Confident, salesy, or promotional " +
+  "marketing is acceptable. Judge the substance: is the offer honest and plausible, " +
+  "or is it deceptive, a fake prize, cryptocurrency doubling, phishing, or criminal fraud?";
 
 const AD_QUESTIONS: Record<string, LayaQuestion> = {
   shape: {
@@ -133,7 +131,7 @@ const AD_QUESTIONS: Record<string, LayaQuestion> = {
       "use fraud only for a clear scam or illegal offer.",
     criteria: {
       legitimate_ad:
-        "an honest advertisement for a real product or service; normal marketing language, superlatives, and a call to action are acceptable",
+        "an honest advertisement for a real product or service with a plausible claim; normal marketing language and calls to action are acceptable",
       low_quality:
         "low-effort, vague, or annoying marketing that makes no false promise and does not try to obtain money, credentials, or personal data",
       deceptive:
@@ -325,7 +323,7 @@ export async function moderateCampaign(
       post: [
         `Headline: ${input.headline}`,
         `Body: ${input.bodyText}`,
-        `Button: ${input.ctaText}`,
+        `Call to action: ${input.ctaText}`,
         `Destination: ${input.targetUrl}`,
       ].join("\n"),
     },
@@ -345,9 +343,7 @@ export async function moderateCampaign(
 
   layers.push("laya");
 
-  // Fraud dominates; a deceptive-but-not-fraudulent ad costs less, and
-  // low-quality-but-honest copy barely moves the score. Low quality is not
-  // fraud and must never by itself trigger a rejection.
+  // Fraud dominates; a deceptive-but-not-fraudulent ad costs half as much.
   const fraud = probabilityOf(laya, "fraud");
   const deceptive = probabilityOf(laya, "deceptive");
   const lowQuality = probabilityOf(laya, "low_quality");
@@ -355,9 +351,10 @@ export async function moderateCampaign(
   if (fraud >= 0.5) reasons.push("laya:fraud");
   else if (deceptive >= 0.5) reasons.push("laya:deceptive");
   else if (lowQuality >= 0.5) reasons.push("laya:low_quality");
-  if (laya.severity >= 0.83 && legitimate < 0.5) reasons.push("laya:severe");
+  if (laya.severity >= 0.83) reasons.push("laya:severe");
 
-  const risk = Math.min(1, fraud * 0.95 + deceptive * 0.55 + lowQuality * 0.15);
+  const severityRisk = laya.severity >= 0.83 ? Math.min(1, laya.severity - 0.1) : 0;
+  const risk = Math.min(1, Math.max(fraud + deceptive * 0.5, severityRisk));
   let score = Math.round((1 - risk) * 100);
 
   // Reputation adjusts at the margins only — it cannot rescue bad content.
@@ -380,7 +377,7 @@ export async function moderateCampaign(
   // human review band, preserving fail-closed moderation without calling an
   // honest advertiser a fraudster. Applied after reputation so a new
   // advertiser's age penalty cannot push a legitimate verdict into reject.
-  if (legitimate >= 0.5) score = Math.max(score, 60);
+  if (legitimate >= 0.5 && fraud < 0.5 && laya.severity < 0.83) score = Math.max(score, 60);
 
   // A non-English verdict is advisory only: unvalidated calibration means a
   // model score must not approve or reject an advertiser on its own.

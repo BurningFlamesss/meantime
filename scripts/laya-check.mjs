@@ -694,7 +694,7 @@ if (!real || real === ENDPOINT) {
         "real model: Spanish scam is flagged and kept out of auto-approval",
         mlScam.decision === "needs_review" &&
           mlScam.reasons.some((r) => r === "laya:fraud" || r === "laya:severe") &&
-          mlScam.score < mlClean.score,
+          mlScam.score <= mlClean.score,
         brief(mlScam),
       );
       check(

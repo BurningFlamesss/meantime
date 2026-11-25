@@ -19,6 +19,7 @@ import { BrandMark } from "../components/Brand";
 import { ExtensionAdFrame } from "../components/ExtensionAdFrame";
 import type { Creative } from "../components/AdBox";
 import { ExtensionControls } from "./ExtensionControls";
+import { ExtensionPopupCard } from "../components/ExtensionPopupCard";
 import { useChatFlow, type ChatSettings } from "./useChatFlow";
 import { money, useStore } from "../store";
 import { defaultCreative } from "../content";
@@ -62,6 +63,10 @@ export function ChatWorkspace({
 }) {
   const { state } = useStore();
   const [local, setLocal] = useState<ChatSettings>(defaults);
+  const [currentPlatform, setCurrentPlatform] = useState(platform);
+  useEffect(() => {
+    setCurrentPlatform(platform);
+  }, [platform]);
   const [input, setInput] = useState("Explain APIs like I’m five.");
   const [popup, setPopup] = useState(false);
   const [previewDismissed, setPreviewDismissed] = useState(false);
@@ -74,7 +79,7 @@ export function ChatWorkspace({
     campaign,
     variantIndex,
     settings,
-    platform,
+    platform: currentPlatform,
     responseSeconds,
     onActivity,
   });
@@ -84,10 +89,34 @@ export function ChatWorkspace({
     if (flow.aiDone && conversation.current) conversation.current.scrollTop = conversation.current.scrollHeight;
   }, [flow.aiDone]);
 
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!popup) return;
+    const handleDown = (e: MouseEvent) => {
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(e.target as Node) &&
+        !(e.target as Element).closest(`[data-testid="${id}-extension-toggle"]`)
+      ) {
+        setPopup(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPopup(false);
+    };
+    document.addEventListener("mousedown", handleDown);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleDown);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [popup, id]);
+
   const creative: Creative = campaign?.variants[variantIndex] ?? defaultCreative;
   const duration = flow.duration || campaign?.duration_seconds || 5;
   const hasPrompt = flow.phase !== "idle";
-  const adActive = flow.active !== false && settings.enabled && settings.platforms.includes(platform);
+  const isPaused = !settings.enabled || (settings.pausedUntil != null && settings.pausedUntil > Date.now());
+  const adActive = flow.active !== false && !isPaused && settings.platforms.includes(platform);
   const rejected = ["below_threshold", "dismissed", "paused", "error"].includes(flow.result ?? "");
   const adVisible =
     !previewDismissed &&
@@ -147,7 +176,7 @@ export function ChatWorkspace({
         </div>
         <span>
           <Globe size={10} />
-          {platform.toLowerCase()}.com
+          {currentPlatform.toLowerCase()}.com
         </span>
         <span className="chat-browser-demo">SIMULATION</span>
         {showPopup && (
@@ -165,7 +194,7 @@ export function ChatWorkspace({
       <div className="chat-app-top">
         <div>
           <PanelLeft size={16} />
-          <strong>{platform}</strong>
+          <strong>{currentPlatform}</strong>
           <span>Personal workspace</span>
         </div>
         <button
@@ -307,7 +336,7 @@ export function ChatWorkspace({
         <textarea
           data-testid={`${id}-prompt-input`}
           aria-label="Message the AI simulator"
-          placeholder={`Message ${platform}…`}
+          placeholder={`Message ${currentPlatform}…`}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           maxLength={1000}
@@ -328,7 +357,7 @@ export function ChatWorkspace({
             type="submit"
             data-testid={`${id}-send`}
             title="Send prompt"
-            disabled={running || !input.trim() || !state}
+            disabled={running || !input.trim()}
           >
             <ArrowUp size={17} />
           </button>
@@ -354,19 +383,21 @@ export function ChatWorkspace({
         </span>
       </div>
       {showPopup && popup && (
-        <aside className="chat-extension-popover" data-testid={`${id}-extension-popup`}>
-          <div className="chat-extension-heading">
-            <BrandMark />
-            <strong>meantime</strong>
-            <button title="Close extension" data-testid={`${id}-extension-close`} onClick={() => setPopup(false)}>
-              ×
-            </button>
-          </div>
-          <div className="chat-extension-balance">
-            <span>YOUR VAULT</span>
-            <b className="mono">{money(state?.profile.balance_mills ?? 0, 3)}</b>
-          </div>
-          <ExtensionControls id={`${id}-popup`} settings={settings} onChange={change} disabled={running} />
+        <aside
+          className="chat-extension-popover"
+          data-testid={`${id}-extension-popup`}
+          ref={popoverRef}
+        >
+          <ExtensionPopupCard
+            settings={settings}
+            onChange={change}
+            disabled={running}
+            site={currentPlatform}
+            onSiteChange={setCurrentPlatform}
+            balanceMills={state?.profile.balance_mills ?? 0}
+            views={state?.profile.views ?? 0}
+            seconds={state?.profile.seconds ?? 0}
+          />
         </aside>
       )}
     </div>
