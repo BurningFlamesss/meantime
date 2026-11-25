@@ -6,12 +6,12 @@ import {
   X,
   ShieldCheck,
   BrainCircuit,
-  BookOpen,
   CheckCheck,
   FlaskConical,
 } from "lucide-react";
 import { toast as toaster } from "sonner";
 import { PageHeader } from "../components/PageHeader";
+import { AdminLiveQueue } from "../components/AdminLiveQueue";
 import { AdBox } from "../components/AdBox";
 import { Gauge, Segments } from "../components/Meters";
 import { useStore } from "../store";
@@ -30,9 +30,10 @@ interface ReviewItem {
 }
 
 /**
- * The reference UI's sample queue. Production moderation runs on the API
- * behind an operator key, so this console keeps its decisions local and is
- * labelled as simulated risk scoring.
+ * Sample creative console for judging ad and insight presentation. It is
+ * deliberately labelled as simulation: the live campaign/task/payout queues
+ * above it are the real operator surface, and every real decision is final
+ * only when an admin records it.
  */
 const SEED_REVIEWS: ReviewItem[] = [
   {
@@ -179,13 +180,15 @@ export function AdminPage() {
       >
         <span className="sample-label" data-testid="admin-simulation">
           <FlaskConical size={12} />
-          Simulated risk scoring
+          Sample creative console
         </span>
         <span className="queue-count mono" data-testid="review-queue-count">
           {queue.length}
-          <small>in queue</small>
+          <small>sample items</small>
         </span>
       </PageHeader>
+
+      <AdminLiveQueue />
 
       <div className="admin-toolbar">
         <div className="segmented-switch">
@@ -284,7 +287,7 @@ export function AdminPage() {
                   >
                     Restore preview
                   </button>
-                ) : item.kind === "ad" ? (
+                ) : (
                   <AdBox
                     id="review-ad"
                     creative={item}
@@ -292,12 +295,6 @@ export function AdminPage() {
                     onClose={() => setDismissed(true)}
                     onCta={() => toaster.info("Sample destination preview")}
                   />
-                ) : (
-                  <article className="review-insight" data-testid="review-insight">
-                    <BookOpen size={19} />
-                    <h3>{item.headline}</h3>
-                    <p>{item.description}</p>
-                  </article>
                 )}
               </div>
             </div>
@@ -342,7 +339,7 @@ export function AdminPage() {
               data-testid="laya-verdict"
             >
               {item.risk >= 85
-                ? "Auto-reject zone"
+                ? "High-risk flag"
                 : item.risk >= 40
                 ? "Review closely"
                 : "Low-risk signal"}

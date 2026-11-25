@@ -1,4 +1,8 @@
-import { LAYA, type ModerationOutcome, type ModerationDecision } from "@meantime/shared";
+import {
+  LAYA,
+  type ModerationOutcome,
+  type ModerationRecommendation,
+} from "@meantime/shared";
 
 /**
  * Laya — an open-source, non-chat AI that runs in Docker. Unlike a chat model
@@ -8,10 +12,15 @@ import { LAYA, type ModerationOutcome, type ModerationDecision } from "@meantime
  *
  * Design contract:
  *  - Laya is the PRIMARY classifier for content quality/policy.
+ *  - Laya is advisory: it can recommend "approve" or "flag", but the operator
+ *    always makes the final call. Every new campaign/variant/task/insight is
+ *    persisted as needs_review and stays out of delivery until an admin acts.
  *  - Deterministic checks run FIRST as a security boundary: anything that's
- *    clearly abusive (blocked terms, malformed URLs) is rejected without
- *    waiting on the model, and a Laya outage never auto-approves content —
- *    it falls back to "needs_review", never to "approved".
+ *    clearly abusive (blocked terms, malformed URLs) is flagged immediately
+ *    without waiting on the model. It is never auto-rejected; the flag keeps
+ *    the item in the human queue.
+ *  - A Laya outage never auto-approves or auto-rejects content — it falls
+ *    back to "needs_review" with a flag recommendation.
  */
 
 export interface LayaConfig {
@@ -213,7 +222,8 @@ async function layaJudge(
 }
 
 /* ------------------------- deterministic policy ------------------------- */
-/* These run first and are authoritative for clear-cut abuse. */
+/* These run first and are authoritative for clear-cut abuse, but they only
+ * produce a flag: an operator still makes the final rejection decision. */
 
 const BLOCKED_TERMS = [
   "make money fast",
@@ -233,7 +243,7 @@ function safeHost(url: string): string | null {
 }
 
 interface PolicyResult {
-  /** true when content is clearly abusive — reject without consulting Laya. */
+  /** true when content is clearly abusive — flag without consulting Laya. */
   hardReject: boolean;
   reasons: string[];
 }
@@ -262,19 +272,40 @@ function policyScan(text: string, url: string): PolicyResult {
 
 /* ------------------------------- decisions ------------------------------- */
 
-function decide(score: number, approveAt: number): ModerationDecision {
-  if (score >= approveAt) return "auto_approved";
-  if (score < LAYA.AUTO_REJECT) return "auto_rejected";
-  return "needs_review";
+/**
+ * Turn the deterministic + model signals into an advisory recommendation.
+ * This never becomes a stored final decision; the row stays in needs_review
+ * until an operator reviews it.
+ */
+function recommendationFor(
+  score: number,
+  reasons: string[],
+): ModerationRecommendation {
+  const flagSignals = [
+    "laya:phishing",
+    "laya:severe",
+    "prior_rejections",
+    "laya_unavailable",
+    "non_english_review",
+    "screenshot_unverified",
+    "human_review_required",
+    "invalid_url",
+    "invalid_post_url",
+    "suspicious_tld",
+    "character_repetition",
+  ];
+  if (reasons.some((r) => r.startsWith("laya:fraud") || flagSignals.includes(r))) {
+    return "flag";
+  }
+  return score >= LAYA.AUTO_APPROVE ? "approve" : "flag";
 }
 
 /**
  * Only the English checkpoint is calibrated for these prompts. Measured on a
  * small labelled sample, the multilingual checkpoint scored most clean Spanish,
  * Chinese, Hindi and Arabic ads as `fraud` (several above p=0.99), so an
- * automatic decision from it would reject legitimate advertisers. Anything the
- * router sends elsewhere keeps a human in the loop; deterministic policy
- * checks still hard-reject before the model is consulted.
+ * advisory approval from it would mislead an operator. Anything the router
+ * sends elsewhere keeps a human in the loop.
  */
 function needsHumanForCheckpoint(judgement: LayaJudgement): boolean {
   return judgement.checkpoint !== null && judgement.checkpoint !== "english";
@@ -299,7 +330,7 @@ export interface LayaTaskInput {
 
 /**
  * Campaign moderation. Laya classifies the ad copy; reputation nudges the
- * score; clear-cut abuse is rejected before the model is ever consulted.
+ * score; clear-cut abuse is flagged before the model is ever consulted.
  */
 export async function moderateCampaign(
   input: LayaCampaignInput,
@@ -307,7 +338,13 @@ export async function moderateCampaign(
 ): Promise<ModerationOutcome> {
   const policy = policyScan(`${input.headline} ${input.bodyText} ${input.ctaText}`, input.targetUrl);
   if (policy.hardReject) {
-    return { score: 0, decision: "auto_rejected", reasons: policy.reasons, layers: ["policy"] };
+    return {
+      score: 0,
+      decision: "needs_review",
+      recommendation: "flag",
+      reasons: [...policy.reasons, "recommendation:flag"],
+      layers: ["policy"],
+    };
   }
 
   const layers = ["policy"];
@@ -336,7 +373,8 @@ export async function moderateCampaign(
     return {
       score: 50,
       decision: "needs_review",
-      reasons: [...reasons, "laya_unavailable"],
+      recommendation: "flag",
+      reasons: [...reasons, "laya_unavailable", "recommendation:flag"],
       layers,
     };
   }
@@ -383,10 +421,13 @@ export async function moderateCampaign(
   // model score must not approve or reject an advertiser on its own.
   if (needsHumanForCheckpoint(laya)) {
     reasons.push("non_english_review");
-    return { score, decision: "needs_review", reasons, layers };
+    reasons.push("recommendation:flag");
+    return { score, decision: "needs_review", recommendation: "flag", reasons, layers };
   }
 
-  return { score, decision: decide(score, LAYA.AUTO_APPROVE), reasons, layers };
+  const recommendation = recommendationFor(score, reasons);
+  reasons.push(`recommendation:${recommendation}`);
+  return { score, decision: "needs_review", recommendation, reasons, layers };
 }
 
 /**
@@ -405,8 +446,9 @@ export async function moderateTask(
   if (!/^https?:\/\//.test(input.postUrl)) {
     return {
       score: 0,
-      decision: "auto_rejected",
-      reasons: ["invalid_post_url"],
+      decision: "needs_review",
+      recommendation: "flag",
+      reasons: ["invalid_post_url", "recommendation:flag"],
       layers,
     };
   }
@@ -422,7 +464,8 @@ export async function moderateTask(
     return {
       score: 50,
       decision: "needs_review",
-      reasons: ["laya_unavailable"],
+      recommendation: "flag",
+      reasons: ["laya_unavailable", "recommendation:flag"],
       layers,
     };
   }
@@ -451,16 +494,15 @@ export async function moderateTask(
   if (needsHumanForCheckpoint(laya)) {
     reasons.push("non_english_review");
     reasons.push("screenshot_unverified");
-    return { score, decision: "needs_review", reasons, layers };
+    reasons.push("recommendation:flag");
+    return { score, decision: "needs_review", recommendation: "flag", reasons, layers };
   }
 
-  // A clearly fraudulent link is rejected without human review.
-  if (score < LAYA.AUTO_REJECT) {
-    return { score, decision: "auto_rejected", reasons, layers };
-  }
-
-  // The screenshot is unverified by a text model, so fail closed even when the
-  // link looks clean. The task stays in the human review queue.
+  // The screenshot is never judged by this text-only model, so the advisory
+  // recommendation must stay a flag even when the URL looks clean. The
+  // operator still decides.
   reasons.push("screenshot_unverified");
-  return { score, decision: "needs_review", reasons, layers };
+  const recommendation = recommendationFor(score, reasons);
+  reasons.push(`recommendation:${recommendation}`);
+  return { score, decision: "needs_review", recommendation, reasons, layers };
 }

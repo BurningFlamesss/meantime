@@ -158,11 +158,11 @@ MeanTime should feel like a quiet utility, not an ad network:
    Users can configure their maximum acceptable ad duration (2s–15s, default 15s).
 3. Deterministic policy checks run first (blocked terms, malformed URL,
    suspicious TLDs, character repetition).
-4. A local non-chat classifier scores the copy. Score ≥85 auto-approves,
-   <40 auto-rejects, and the middle band routes to human review. Campaigns
-   below the auto-approve band are never shown to the advertiser as an error:
-   they appear in the portal under a collapsible "Under review" section while
-   an operator reviews them. Development builds surface the raw verdict to make
+4. A local non-chat classifier scores the copy and returns an advisory
+   recommendation: approve or flag. It never approves or rejects by itself.
+   Every campaign and variant is created as a draft and waits for an admin's
+   final decision. The portal shows it under a collapsible "Under review"
+   section while it waits. Development builds surface the raw verdict to make
    classifier tuning faster.
 5. An approved campaign becomes active and enters the prefetch pool.
 6. The advertiser sees views, verified views, completion rate, intentional
@@ -190,9 +190,10 @@ MeanTime should feel like a quiet utility, not an ad network:
 2. The screenshot is uploaded via a presigned S3/MinIO URL.
 3. Policy checks validate the URL shape; the URL is classified for
    scam/phishing signals. Laya is text-only, so the screenshot is not analysed.
-4. A clearly fraudulent link is rejected. Because the screenshot is unverified,
-   a clean link still goes to a human reviewer rather than auto-approving.
-   Rejected proofs earn nothing.
+4. Laya may flag a fraudulent link, but it cannot reject or pay a task. Every
+   submission waits for an admin, and the reward is paid only on approval.
+   Because the screenshot is text-unverified, the admin checks the proof image
+   before deciding. Rejected proofs earn nothing.
 
 ### 6.5 Payout
 
@@ -201,9 +202,13 @@ MeanTime should feel like a quiet utility, not an ad network:
 2. The system checks balance, frozen state, and payout-address uniqueness.
 3. A composite trust score is computed from account age, network diversity,
    payout uniqueness, proof-of-human-interaction ratio, and prompt cadence.
-4. ≥80 auto-approves, 50–79 goes to audit, <50 freezes the request.
-5. The ledger debits the user and unlocks any pending welcome bonus.
-6. A payment processor integration is required to actually settle funds; it is
+4. The trust score is advisory: ≥50 is debited immediately and enters
+   `auditing`; <50 enters `frozen` without a debit. No score auto-approves a
+   payout.
+5. An admin approves or rejects every non-frozen request. Approval releases it
+   for settlement; rejection refunds the debit.
+6. The ledger debits the user and unlocks any pending welcome bonus.
+7. A payment processor integration is required to actually settle funds; it is
    not yet implemented.
 
 ---
@@ -268,7 +273,7 @@ MeanTime should feel like a quiet utility, not an ad network:
 | WEB-08 | Sign-up / sign-in screens and session handling. | P0 |
 | WEB-09 | Referral landing route `/r/:code` that stores the code for signup. | P1 |
 | WEB-10 | Advertiser authentication screens. | P0 |
-| WEB-11 | Admin/reviewer queue for `needs_review` campaigns and tasks. | P1 |
+| WEB-11 | Admin/reviewer queue for campaigns, variants, tasks, insights, and payouts where the operator records the final decision. | P1 |
 | WEB-12 | Email verification flow via Nodemailer with `/verify-email` screen and banner. | P1 |
 
 ### 7.4 Moderation
@@ -276,9 +281,9 @@ MeanTime should feel like a quiet utility, not an ad network:
 | ID | Requirement | Priority |
 |---|---|---|
 | MOD-01 | Run deterministic policy checks before the model. | P0 |
-| MOD-02 | Hard-reject blocked terms and malformed URLs. | P0 |
-| MOD-03 | Auto-approve at score ≥85; auto-reject below 40; otherwise review. | P0 |
-| MOD-04 | Use a stricter ≥90 threshold for cash-paying social tasks. | P0 |
+| MOD-02 | Flag blocked terms and malformed URLs immediately for admin review. | P0 |
+| MOD-03 | Always persist `needs_review` with an advisory approve/flag recommendation; never auto-approve or auto-reject. | P0 |
+| MOD-04 | Keep `screenshot_unverified` on every social task; the admin checks the proof before paying. | P0 |
 | MOD-05 | Never auto-approve when the classifier is unavailable. | P0 |
 | MOD-06 | Moderate each A/B variant independently. | P0 |
 | MOD-07 | Provide a human review queue and audit trail. | P1 |
@@ -412,7 +417,7 @@ MeanTime should feel like a quiet utility, not an ad network:
 | Fraud / bot farms | Advertiser distrust, losses | Signed leases, single-use enforcement, PoHI, cadence, pacing, trust score, payout-address uniqueness. |
 | False fraud positives punish power users | Support load, churn | Pacing throttles instead of bans; trust score reviews context; manual review band; appeals process (planned). |
 | Advertiser bid too low to pay users | Weak earnings | Minimum bid validation, transparency, budget/bid controls, campaign performance feedback. |
-| Moderation outage | Queue backlog or bad content | Fail closed to `needs_review`; deterministic policy rejects clear abuse first. |
+| Moderation outage | Queue backlog or bad content | Fail closed to `needs_review`; deterministic policy can flag clear abuse, but an admin still decides. |
 | Privacy incident | Reputational/legal harm | No prompt text, no raw IP storage, coarse geo only, minimal extension permissions. |
 | Ledger drift | Financial loss | Double-entry postings, derived balances, no mutable balance columns; reconciliation job planned. |
 | Payout fraud / money laundering | Financial and legal risk | $5 threshold, trust audit, address uniqueness, frozen state, manual review for mid-band. |
@@ -524,6 +529,7 @@ creative rules, and contribution policy.
 ### 14.7 Moderation and privacy
 
 Policy checks still run before Laya, Laya failures still fail closed, and a
-classifier outage never auto-approves an insight or campaign. Raw IPs remain
+classifier outage never approves or rejects an insight or campaign: Laya only
+advises, and an admin records every final decision. Raw IPs remain
 unavailable to these surfaces; targeting uses only user-selected or in-product
 interest signals.

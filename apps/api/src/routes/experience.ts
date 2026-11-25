@@ -668,8 +668,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
       },
       layaCfg,
     );
-    const status =
-      moderation.decision === "auto_rejected" ? ("rejected" as const) : ("needs_review" as const);
+    // Reader submissions always need an operator; Laya only advises.
     const [created] = await ctx.db
       .insert(insights)
       .values({
@@ -684,7 +683,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
         estimatedReadSeconds: Math.max(30, Math.round(body.body.split(/\s+/).length / 3.5)),
         sourceAttribution: body.source,
         authorAttribution: user?.displayName ?? user?.email ?? "MeanTime reader",
-        editorialStatus: status,
+        editorialStatus: "needs_review",
         moderationDecision: moderation.decision,
         moderationScore: moderation.score,
         moderationReasons: [...moderation.reasons, "human_review_required"],
@@ -809,13 +808,8 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
       },
       layaCfg,
     );
-    const status =
-      moderation.decision === "auto_approved"
-        ? "active"
-        : moderation.decision === "auto_rejected"
-          ? "rejected"
-          : "draft";
-
+    // Editing creative always sends it back to the draft queue: Laya advises,
+    // the operator makes the final call before it can serve again.
     const variants = body.variants ?? [];
     const variantVerdicts = await Promise.all(
       variants.map((variant) =>
@@ -854,7 +848,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
             body.totalBudgetMicro !== undefined ? BigInt(body.totalBudgetMicro) : null,
           maxPerDayPerUser: body.maxPerDayPerUser,
           cooldownSec: body.cooldownSec,
-          status,
+          status: "draft",
           moderationDecision: moderation.decision,
           moderationScore: moderation.score,
           moderationReasons: moderation.reasons,

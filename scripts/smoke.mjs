@@ -243,11 +243,17 @@ async function campaignChecks(advertiserToken, cpiMicro) {
     targetGeoClusters: [],
   });
   const campaign = created.json?.campaign;
-  const decision = created.json?.moderation?.decision;
+  const moderation = created.json?.moderation;
+  const decision = moderation?.decision;
+  const recommendation = moderation?.recommendation;
   check(
-    "advertiser creates a campaign through moderation",
-    created.status === 200 && !!campaign?.id && typeof decision === "string",
-    `status ${created.status}, moderation ${decision}`,
+    "advertiser creates a draft campaign through moderation",
+    created.status === 200 &&
+      !!campaign?.id &&
+      campaign.status === "draft" &&
+      decision === "needs_review" &&
+      (recommendation === "approve" || recommendation === "flag"),
+    `status ${created.status}, campaign ${campaign?.status}, moderation ${decision}/${recommendation}`,
   );
   if (!campaign?.id) return null;
 
@@ -258,38 +264,29 @@ async function campaignChecks(advertiserToken, cpiMicro) {
     `count ${Array.isArray(listed.json) ? listed.json.length : "?"}`,
   );
 
-  // A clean creative should pass the classifier. If it lands in human review
-  // instead, approve it through the reviewer API so the money path can still be
-  // exercised. That is the documented reviewer flow, not an auto-approve.
-  if (campaign.status !== "active") {
-    if (!ADMIN_KEY) {
-      check(
-        "campaign serves traffic",
-        false,
-        `moderation returned ${decision}; set ADMIN_API_KEY to approve it in the smoke run`,
-      );
-      return campaign;
-    }
-    const approved = await call(
-      `/admin/campaigns/${campaign.id}/review`,
-      null,
-      { decision: "approve", notes: "smoke test" },
-      { headers: { "x-admin-key": ADMIN_KEY } },
-    );
+  // Every campaign is a draft until an admin approves it. The smoke run needs
+  // the operator key to exercise the money path; without it, report the skip
+  // explicitly instead of pretending the classifier approved anything.
+  if (!ADMIN_KEY) {
     check(
       "campaign approved by the reviewer queue",
-      approved.status === 200 && approved.json.status === "active",
-      `status ${approved.status}`,
+      false,
+      `campaign is ${campaign.status}; set ADMIN_API_KEY to approve it in the smoke run`,
     );
-    return approved.json;
+    return campaign;
   }
-
-  check(
-    "clean creative is auto-approved by the classifier",
-    decision === "auto_approved",
-    String(decision),
+  const approved = await call(
+    `/admin/campaigns/${campaign.id}/review`,
+    null,
+    { decision: "approve", notes: "smoke test" },
+    { headers: { "x-admin-key": ADMIN_KEY } },
   );
-  return campaign;
+  check(
+    "campaign approved by the reviewer queue",
+    approved.status === 200 && approved.json.status === "active",
+    `status ${approved.status}`,
+  );
+  return approved.json;
 }
 
 /* --------------------------- reviewer surface -------------------------- */

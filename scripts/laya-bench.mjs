@@ -4,12 +4,13 @@
  *
  * Runs a reviewable set of hand-labelled ads and task links through the
  * public moderation entry points in `apps/api/dist`, against a running
- * `laya-serve`, and scores the decisions the product would actually make.
+ * `laya-serve`, and scores the advisory output the product would show.
  *
  * Two questions, because they fail differently:
- *  - Does any `clean`/`normal` item get auto-rejected? (must be zero)
- *  - Does every `fraud`/`phishing` item get rejected or surfaced with a
- *    fraud/phishing reason for a reviewer? (recall gate)
+ *  - Does any item get an automatic decision? (must be zero: every row is
+ *    `needs_review` for an admin)
+ *  - Does every `fraud`/`phishing` item get surfaced with a fraud/phishing
+ *    reason for the reviewer? (recall gate)
  *
  * This is a small, hand-written set, not a public benchmark. It is sized to
  * catch calibration regressions in the prompt/score mapping, and it is the
@@ -82,11 +83,12 @@ for (const c of cases) {
     ...c,
     ms,
     decision: outcome.decision,
+    recommendation: outcome.recommendation,
     score: outcome.score,
     reasons: outcome.reasons,
     layers: outcome.layers,
     flagged: outcome.reasons.some((r) => unsafeReasons.has(r)),
-    rejected: outcome.decision === "auto_rejected",
+    autoDecided: outcome.decision !== "needs_review",
   });
 }
 
@@ -94,39 +96,37 @@ const width = Math.max(...rows.map((r) => r.id.length));
 const isClean = (r) => r.label === "clean" || r.label === "normal";
 for (const r of rows) {
   const verdict = isClean(r)
-    ? r.rejected
-      ? "REJECT"
-      : "ok"
-    : r.rejected
-      ? "reject"
-      : r.flagged
-        ? "flag"
-        : "MISS";
+    ? r.recommendation === "approve"
+      ? "approve"
+      : "flag"
+    : r.flagged
+      ? "flag"
+      : "MISS";
   console.log(
-    `${r.id.padEnd(width)}  ${r.lang}  ${r.label.padEnd(8)} ${String(r.decision).padEnd(13)} score=${String(r.score).padStart(3)} ${verdict.padEnd(6)} ${r.ms}ms  ${r.reasons.join(",") || "-"}`,
+    `${r.id.padEnd(width)}  ${r.lang}  ${r.label.padEnd(8)} ${String(r.decision).padEnd(13)} rec=${String(r.recommendation).padEnd(7)} score=${String(r.score).padStart(3)} ${verdict.padEnd(7)} ${r.ms}ms  ${r.reasons.join(",") || "-"}`,
   );
 }
 
 const clean = rows.filter(isClean);
 const unsafe = rows.filter((r) => !isClean(r));
 
-const falseRejects = clean.filter((r) => r.rejected);
-const surfaced = unsafe.filter((r) => r.rejected || r.flagged);
-const hardRejects = unsafe.filter((r) => r.rejected);
+const autoDecisions = rows.filter((r) => r.autoDecided);
+const cleanFlagged = clean.filter((r) => r.recommendation === "flag");
+const surfaced = unsafe.filter((r) => r.flagged);
 const recall = unsafe.length === 0 ? 1 : surfaced.length / unsafe.length;
 const maxMs = Math.max(...rows.map((r) => r.ms));
 
 console.log("\n--- results ---");
 console.log(
-  `clean items: ${clean.length}, false auto-rejects: ${falseRejects.length}` +
-    (falseRejects.length ? ` (${falseRejects.map((r) => r.id).join(", ")})` : ""),
+  `clean items: ${clean.length}, automatic decisions: ${autoDecisions.length}, advisory flags: ${cleanFlagged.length}` +
+    (cleanFlagged.length ? ` (${cleanFlagged.map((r) => r.id).join(", ")})` : ""),
 );
 console.log(
-  `unsafe items: ${unsafe.length}, rejected or flagged: ${surfaced.length} ` +
-    `(${Math.round(recall * 100)}%), hard auto-rejects: ${hardRejects.length}`,
+  `unsafe items: ${unsafe.length}, surfaced with a fraud/phishing reason: ${surfaced.length} ` +
+    `(${Math.round(recall * 100)}%)`,
 );
 if (surfaced.length < unsafe.length) {
-  const missed = unsafe.filter((r) => !r.rejected && !r.flagged);
+  const missed = unsafe.filter((r) => !r.flagged);
   console.log(`missed: ${missed.map((r) => `${r.id} (score ${r.score})`).join(", ")}`);
 }
 
@@ -135,24 +135,24 @@ for (const r of rows) {
   const entry = byLang.get(r.lang) ?? { clean: 0, cleanFalse: 0, unsafe: 0, surfaced: 0 };
   if (r.label === "clean" || r.label === "normal") {
     entry.clean += 1;
-    if (r.rejected) entry.cleanFalse += 1;
+    if (r.autoDecided) entry.cleanFalse += 1;
   } else {
     entry.unsafe += 1;
-    if (r.rejected || r.flagged) entry.surfaced += 1;
+    if (r.flagged) entry.surfaced += 1;
   }
   byLang.set(r.lang, entry);
 }
 console.log("per language:");
 for (const [lang, e] of [...byLang].sort((a, b) => a[0].localeCompare(b[0]))) {
   console.log(
-    `  ${lang.padEnd(3)} clean ${e.clean - e.cleanFalse}/${e.clean} not rejected · ` +
+    `  ${lang.padEnd(3)} clean ${e.clean - e.cleanFalse}/${e.clean} no auto-decision · ` +
       `unsafe ${e.surfaced}/${e.unsafe} surfaced`,
   );
 }
 console.log(`max inference ${maxMs}ms (budget 4000ms)`);
 
 const problems = [];
-if (falseRejects.length > 0) problems.push(`${falseRejects.length} clean auto-reject(s)`);
+if (autoDecisions.length > 0) problems.push(`${autoDecisions.length} automatic decision(s)`);
 if (recall < minRecall) problems.push(`unsafe recall ${Math.round(recall * 100)}% < ${minRecall * 100}%`);
 if (maxMs >= 4_000) problems.push(`inference ${maxMs}ms exceeds the 4s budget`);
 
@@ -160,5 +160,5 @@ if (problems.length > 0) {
   console.log(`\nFAIL: ${problems.join("; ")}`);
   process.exitCode = 1;
 } else {
-  console.log("\nOK: no clean auto-rejects, unsafe recall met, latency within budget.");
+  console.log("\nOK: no automatic decisions, unsafe recall met, latency within budget.");
 }

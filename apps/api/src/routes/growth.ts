@@ -529,11 +529,9 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
       layaCfg,
     );
 
-    // Laya is a recommendation only: a free educational contribution always
-    // needs human approval, even when the classifier likes it. Clear policy
-    // abuse is still hard-rejected.
-    const status =
-      moderation.decision === "auto_rejected" ? ("rejected" as const) : ("needs_review" as const);
+    // Laya is a recommendation only: an educational contribution always needs
+    // human approval, even when the classifier likes it. Clear policy abuse is
+    // flagged, not auto-rejected.
     const [created] = await ctx.db
       .insert(insights)
       .values({
@@ -548,7 +546,7 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
         estimatedReadSeconds: body.estimatedReadSeconds,
         sourceAttribution: body.sourceAttribution,
         authorAttribution: body.authorAttribution ?? advertiser?.companyName ?? null,
-        editorialStatus: status,
+        editorialStatus: "needs_review",
         moderationDecision: moderation.decision,
         moderationScore: moderation.score,
         moderationReasons: [...moderation.reasons, "human_review_required"],

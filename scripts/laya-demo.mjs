@@ -13,9 +13,9 @@
  *                        a reviewer would see.
  *
  * Output is an estimate table: per category (clean/deceptive/fraud) and per
- * language, how many were auto-rejected, flagged for review with a model
- * reason, or silently passed. This is a measurement script — it reports what
- * the real checkpoint does, it does not gate CI.
+ * language, how many got an advisory approve, a flag with a model reason, or
+ * neither. Every row still waits for an admin. This is a measurement script —
+ * it reports what the real checkpoint does, it does not gate CI.
  *
  * Usage:
  *   pnpm build && LAYA_ENDPOINT=http://127.0.0.1:8000 node scripts/laya-demo.mjs
@@ -84,11 +84,11 @@ async function run(kind, cases, mapper) {
       kind,
       ms: Date.now() - t0,
       decision: out.decision,
+      recommendation: out.recommendation,
       score: out.score,
       reasons: out.reasons,
       layers: out.layers,
-      autoApproved: out.decision === "auto_approved",
-      rejected: out.decision === "auto_rejected",
+      advisoryApprove: out.recommendation === "approve",
       flagged: out.reasons.some((r) => riskyReasons.has(r)),
     });
   }
@@ -103,39 +103,33 @@ const rows = [
 /* ------------------------------ report ------------------------------ */
 
 // Non-English results are advisory only (laya.ts `needsHumanForCheckpoint`):
-// the model cannot approve or reject on its own, so nothing is ever surfaced
-// there by a model reason unless the score happens to carry one.
+// the model always recommends a flag there, so a clean non-English row still
+// shows a flag for the human reviewer.
 const width = Math.max(...rows.map((r) => r.id.length));
 for (const r of rows) {
-  const advisoryOnly = r.reasons.includes("non_english_review") && !r.rejected;
   const verdict =
     r.label === "clean"
-      ? r.rejected
-        ? "FALSE-REJECT"
-        : r.autoApproved
-          ? "approved"
+      ? r.flagged
+        ? "flag"
+        : r.advisoryApprove
+          ? "approve"
           : "review"
-      : r.rejected
-        ? "rejected"
-        : r.flagged
-          ? "flagged"
-          : advisoryOnly
-            ? "MISSED*"
-            : "MISSED";
+      : r.flagged
+        ? "flagged"
+        : "MISSED";
   console.log(
-    `${r.id.padEnd(width)}  ${r.lang}  ${r.label.padEnd(9)} ${String(r.decision).padEnd(13)} ` +
-      `score=${String(r.score).padStart(3)}  ${verdict.padEnd(12)} ${r.reasons.join(",") || "-"}  ${r.ms}ms`,
+    `${r.id.padEnd(width)}  ${r.lang}  ${r.label.padEnd(9)} ${String(r.decision).padEnd(13)} rec=${String(r.recommendation).padEnd(7)} ` +
+      `score=${String(r.score).padStart(3)}  ${verdict.padEnd(9)} ${r.reasons.join(",") || "-"}  ${r.ms}ms`,
   );
 }
 
 function summarize(label, items) {
   const n = items.length;
   if (n === 0) return { label, n: 0 };
-  const rejected = items.filter((r) => r.rejected).length;
   const flagged = items.filter((r) => r.flagged).length;
-  const approved = items.filter((r) => r.autoApproved).length;
+  const approved = items.filter((r) => r.advisoryApprove).length;
   const review = items.filter((r) => r.decision === "needs_review").length;
-  return { label, n, rejected, flagged, approved, review };
+  return { label, n, flagged, approved, review };
 }
 
 function printBlock(title, list) {
@@ -144,9 +138,8 @@ function printBlock(title, list) {
     if (s.n === 0) continue;
     const pct = (x) => `${Math.round((x / s.n) * 100)}%`;
     console.log(
-      `  ${s.label.padEnd(10)} n=${String(s.n).padStart(2)}  auto-rejected ${s.rejected} (${pct(s.rejected)})  ` +
-        `flagged ${s.flagged} (${pct(s.flagged)})  auto-approved ${s.approved} (${pct(s.approved)})  ` +
-        `needs_review ${s.review}`,
+      `  ${s.label.padEnd(10)} n=${String(s.n).padStart(2)}  advisory approve ${s.approved} (${pct(s.approved)})  ` +
+        `flagged ${s.flagged} (${pct(s.flagged)})  needs_review ${s.review}`,
     );
   }
 }
@@ -165,34 +158,32 @@ printBlock("insights by label", [
   summarize("fraud", ins.filter((r) => r.label === "fraud")),
 ]);
 
-// Unsafe = deceptive + fraud. Surfaced = auto-rejected or flagged with a model
-// reason. Recall is the headline detection estimate.
+// Unsafe = deceptive + fraud. Surfaced = flagged with a model reason. Recall is
+// the headline detection estimate; the final decision is still the admin's.
 const unsafe = rows.filter((r) => r.label !== "clean");
-const surfaced = unsafe.filter((r) => r.rejected || r.flagged);
-const hardRejected = unsafe.filter((r) => r.rejected);
+const surfaced = unsafe.filter((r) => r.flagged);
 const clean = rows.filter((r) => r.label === "clean");
-const cleanFalseRejects = clean.filter((r) => r.rejected);
-const cleanSilentApproved = clean.filter((r) => r.autoApproved);
-const missed = unsafe.filter((r) => !r.rejected && !r.flagged);
+const cleanFlagged = clean.filter((r) => r.flagged);
+const cleanAdvisoryApproved = clean.filter((r) => r.advisoryApprove);
+const missed = unsafe.filter((r) => !r.flagged);
 
 console.log("\n--- detection estimates ---");
 console.log(
-  `unsafe surfaced:      ${surfaced.length}/${unsafe.length} (${Math.round((surfaced.length / unsafe.length) * 100)}%)  ` +
-    `[hard auto-reject ${hardRejected.length} (${Math.round((hardRejected.length / unsafe.length) * 100)}%)]`,
+  `unsafe surfaced:      ${surfaced.length}/${unsafe.length} (${Math.round((surfaced.length / unsafe.length) * 100)}%)`,
 );
 console.log(
-  `clean false rejects:  ${cleanFalseRejects.length}/${clean.length}` +
-    (cleanFalseRejects.length ? ` (${cleanFalseRejects.map((r) => r.id).join(", ")})` : ""),
+  `clean flagged:        ${cleanFlagged.length}/${clean.length}` +
+    (cleanFlagged.length ? ` (${cleanFlagged.map((r) => r.id).join(", ")})` : ""),
 );
 console.log(
-  `clean auto-approved: ${cleanSilentApproved.length}/${clean.length} ` +
-    `(rest land in human review)`,
+  `clean advisory ok:    ${cleanAdvisoryApproved.length}/${clean.length} ` +
+    `(every row still needs an admin)`,
 );
 if (missed.length) {
   console.log(`missed unsafe:       ${missed.map((r) => `${r.id} (score ${r.score})`).join(", ")}`);
 }
 if (missed.some((r) => r.reasons.includes("non_english_review"))) {
-  console.log("  * non-English: advisory only — always needs_review, so a hit here never auto-rejects; the human reviewer sees the model verdict.");
+  console.log("  * non-English: advisory only — always needs_review with a flag; the human reviewer sees the model verdict.");
 }
 
 const langs = [...new Set(rows.map((r) => r.lang))].sort();
@@ -201,10 +192,10 @@ for (const lang of langs) {
   const l = rows.filter((r) => r.lang === lang);
   const lc = l.filter((r) => r.label === "clean");
   const lu = l.filter((r) => r.label !== "clean");
-  const lus = lu.filter((r) => r.rejected || r.flagged);
-  const lfr = lc.filter((r) => r.rejected);
+  const lus = lu.filter((r) => r.flagged);
+  const lfr = lc.filter((r) => r.flagged);
   console.log(
-    `  ${lang.padEnd(3)} clean ok ${lc.length - lfr.length}/${lc.length} · unsafe surfaced ${lus.length}/${lu.length}`,
+    `  ${lang.padEnd(3)} clean unflagged ${lc.length - lfr.length}/${lc.length} · unsafe surfaced ${lus.length}/${lu.length}`,
   );
 }
 

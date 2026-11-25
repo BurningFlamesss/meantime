@@ -123,6 +123,47 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   return (await res.json()) as T;
 }
 
+// The operator key is deliberately session-scoped: closing the tab ends the
+// admin session, and it is never written to localStorage where it would
+// outlive the browser session.
+const ADMIN_KEY_STORAGE = "mt_admin_key";
+
+export function getAdminKey(): string | null {
+  if (typeof window === "undefined") return null;
+  return sessionStorage.getItem(ADMIN_KEY_STORAGE);
+}
+
+export function setAdminKey(key: string): void {
+  sessionStorage.setItem(ADMIN_KEY_STORAGE, key);
+}
+
+export function clearAdminKey(): void {
+  if (typeof window !== "undefined") sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+}
+
+/** Operator calls under the x-admin-key header. Never uses a user token. */
+export async function apiAsAdmin<T>(
+  path: string,
+  init: RequestInit & { json?: unknown } = {},
+): Promise<T> {
+  const key = getAdminKey();
+  if (!key) throw new ApiError(401, "admin_key_missing");
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  headers.set("x-admin-key", key);
+  let body: BodyInit | undefined;
+  if (init.json !== undefined) {
+    body = JSON.stringify(init.json);
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers, body });
+  if (!res.ok) {
+    const text = await res.text().catch(() => res.statusText);
+    throw new ApiError(res.status, text);
+  }
+  return (await res.json()) as T;
+}
+
 /** Portal calls under the advertiser token instead of the viewer token. */
 export async function apiAsAdvertiser<T>(
   path: string,

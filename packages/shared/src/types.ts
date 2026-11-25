@@ -199,9 +199,19 @@ export interface CampaignInput {
 
 export type ModerationDecision = "auto_approved" | "auto_rejected" | "needs_review";
 
+/**
+ * Laya's advisory reading. The classifier can recommend approval or flag an
+ * item, but it never makes the final call: every campaign, variant, task and
+ * insight waits for an operator decision. The final decision is recorded on
+ * the row after review (legacy "auto_*" values are the stored review outcome).
+ */
+export type ModerationRecommendation = "approve" | "flag";
+
 export interface ModerationOutcome {
   score: number;
   decision: ModerationDecision;
+  /** Advisory only — the operator always decides. */
+  recommendation: ModerationRecommendation;
   reasons: string[];
   /** Which checks ran — "policy", "reputation", "llm". */
   layers: string[];

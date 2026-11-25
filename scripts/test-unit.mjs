@@ -7,7 +7,7 @@
  *  - Shared crypto (HMAC lease signing, verification, tampering, expiration, timing-safe compare, sha256Hex)
  *  - Shared validators (auth, prefetch, telemetry, campaign, payout, tasks)
  *  - Anti-fraud cadence (pacing tiers, interval CV calculation, duration clustering)
- *  - Anti-fraud trust scoring (verdict bands auto_approve / manual_review / freeze)
+ *  - Anti-fraud trust scoring (verdict bands standard / manual_review / freeze)
  *  - Money and time formatting (formatMicro, formatMicroCents, formatMs)
  *  - Extension cache deduplication (filterEligible: expiry, platform, daily cap, cooldown)
  *
@@ -457,9 +457,9 @@ await test("cadence: viewport duration clustering (50 impressions in [5001, 5015
 /* -------------------------------------------------------------------------
  * 5. Anti-Fraud: Trust Score & Verdict Bands
  * ------------------------------------------------------------------------- */
-await test("trust: verdictFor maps score bands to auto_approve, manual_review, freeze", () => {
-  assert.equal(trust.verdictFor(80), "auto_approve");
-  assert.equal(trust.verdictFor(95), "auto_approve");
+await test("trust: verdictFor maps score bands to standard, manual_review, freeze", () => {
+  assert.equal(trust.verdictFor(80), "standard");
+  assert.equal(trust.verdictFor(95), "standard");
   assert.equal(trust.verdictFor(79), "manual_review");
   assert.equal(trust.verdictFor(50), "manual_review");
   assert.equal(trust.verdictFor(49), "freeze");

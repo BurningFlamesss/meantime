@@ -11,6 +11,7 @@ import "../styles/pages.css";
 import "../styles/responsive.css";
 import "../styles/refresh.css";
 import "../styles/workflow.css";
+import "../styles/admin.css";
 
 export const Route = createRootRoute({
   head: () => ({

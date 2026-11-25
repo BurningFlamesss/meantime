@@ -38,13 +38,13 @@ reserve, and insight content source. See audit §8.
 | Shared contracts, schema, crypto, selectors | `[x]` | `pnpm typecheck` + `pnpm build` pass. |
 | Fastify API and fraud engine | `[x]` verified | Against PostgreSQL 18: register/login, prefetch, telemetry (verified, replay, forged lease, low PoHI, below threshold), balance, impressions, referrals, tasks presign, payouts threshold, advertiser create/list/variants/stats/analytics/click. |
 | TanStack Start web app | `[x]` verified | Production SSR bundle serves all routes with 200. `/sign-up`, `/sign-in`, dashboard, sign-out, and sign-in-again passed 7/7 in Chromium. Advertiser sign-up/sign-in with rotating sessions, and `/r/:code` attribution. |
-| API smoke suite | `[x]` verified | `pnpm smoke` passed 29/29 with 1 classifier-dependent skip on 2026-11-08 against the real `laya-serve`: advertiser sessions, moderation, the 55% payment, referral attribution + vesting, plus the reviewer queue and campaign/task/payout decisions. It loads `apps/api/.env` for `ADMIN_API_KEY`. |
+| API smoke suite | `[~]` public path verified | 2026-11-25: 10/12 public checks passed against the running API + Laya stub; campaign creation now asserts `draft` + `needs_review` + advisory `approve`. The two failures are the expected operator-key gate and referral vesting blocked by it. Full reviewer path was not rerun. |
 | WXT extension | `[x]` verified | `.output/chrome-mv3` builds (189.2 KB; 94.5 KB content, 74.4 KB worker, 9.5 KB popup) and was loaded in real Chromium: first-run popup sign-up, prefetch, ad injection, 5 s payment, reload persistence, and sign-out all passed 19/19. |
-| Database migrations | `[x]` applied | `apps/api/drizzle/0000`–`0008`, 27 tables, applied to PostgreSQL 16 (compose) and 18. |
+| Database migrations | `[x]` applied | `apps/api/drizzle/0000`–`0009`, 28 tables, applied to PostgreSQL 16 (compose) and 18. |
 | Demo seed | `[x]` run | 1 advertiser + 2 active campaigns inserted; re-runs are idempotent. |
-| Docker compose | `[x]` verified | The real pinned `v0.4.21` Laya image builds and runs healthy beside Postgres 16, Redis 7, and s3mock; migrations + seed apply and `pnpm smoke` passes (29 passed / 1 skip on 2026-11-08). `LAYA_MODELS=english,multilingual` preloads both checkpoints; `LAYA_DEFAULT_MODEL=english` keeps undecided short task states off a lazy download. |
-| Laya moderation | `[x]` real models | Real `laya-serve` container on `:8000` with the English **and multilingual** checkpoints. `pnpm laya:check` passes 46/46, including real probes: clean ad 82/`needs_review`, crypto scam 10/`auto_rejected`, benign task 93/`needs_review`, phishing task 7/`auto_rejected`; every inference <650 ms. Non-English verdicts are advisory (`non_english_review`). |
-| Labelled moderation benchmark | `[x]` | `pnpm laya:bench` runs 26 labelled ads/tasks in English, Spanish, Chinese, Hindi, and Arabic: 0 clean/normal auto-rejects, 11/12 fraud/phishing surfaced (92%, gate 80%), max inference <1.5 s. |
+| Docker compose | `[x]` services verified | 2026-11-25: Postgres 16, Redis 7, and s3mock started on alternate host ports; API `/health` returned 200 against them. Existing schema was present. Full Laya-container smoke was not rerun. |
+| Laya moderation | `[x]` advisory mapping | `node scripts/laya-check.mjs`: 36 passed, 0 failed, 1 skipped (real-model probes need `LAYA_ENDPOINT`). Every outcome is `needs_review` with an advisory `approve`/`flag`; blocked terms, fraud, phishing, unverified screenshots, and non-English verdicts flag. No Laya verdict is final. |
+| Labelled moderation benchmark | `[~]` script updated | The 26-case benchmark now scores advisory `approve`/`flag` and fails on any automatic decision. Last recorded model run flagged 11/12 fraud/phishing items; rerun against real `laya-serve` is pending. |
 | Automated tests | `[~]` harnesses | `pnpm test` (39/39), `pnpm smoke` (29 passed / 1 classifier-dependent skip in the 2026-11-08 run), `pnpm laya:check` (46/46), and `pnpm laya:bench` (26 cases) run against the real API, database, and classifier. No web/extension DOM suite. |
 | Auth/onboarding UX | `[x]` | Web sign-up/sign-in/sign-out and first-run popup onboarding work without manual storage edits. |
 
@@ -108,13 +108,13 @@ reserve, and insight content source. See audit §8.
       analytics totals and the per-geo breakdown, plus hover rate
       (intentional hovers ÷ views, same denominator as CTR) in both the
       totals and the per-geo rows.
-- [x] Below-threshold campaigns appear in the advertiser portal in a
-      collapsible "Under review" section instead of as a hard error; the
-      reviewer queue includes auto-rejected campaigns. Development builds keep
+- [x] Every campaign appears as a draft in the advertiser portal's
+      collapsible "Under review" section until an admin decides. The reviewer
+      queue includes flagged campaigns and variants. Development builds keep
       the raw verdict visible for tuning.
 - [x] Clearer Laya ad prompt (artifact context, concrete categories, low
       quality separated from fraud, legitimate-majority review floor, severity risk integration).
-- [x] Bi-directional reviewer moderation overturn: approve auto-rejected items and reject active/approved items (with automatic in-flight lease revocation on rejection).
+- [x] Admin decisions are final in both directions: approve a flagged draft or reject an active item (with automatic in-flight lease revocation on rejection).
 - [x] In-flight lease reservation quota in prefetch preventing budget over-issuance (e.g. 750 views reserved for 750 users; unconsumed leases recycle after TTL expiration).
 - [x] Extension stale lease verification (`POST /ads/validate-leases` and `evictLeases`), ensuring cached ads are verified and revoked/expired ads are evicted before display.
 - [x] Telemetry batch ingestion with lease verification and single-use checks.
@@ -122,7 +122,7 @@ reserve, and insight content source. See audit §8.
 - [x] 55/45 revenue share through the ledger.
 - [x] Campaign spend counters and lease consumption in one transaction.
 - [x] Referral self-dealing checks and $1.00 vesting.
-- [x] Composite trust score and payout verdicts.
+- [x] Composite trust score as advisory payout risk; admin approval is the final verdict.
 - [x] Payout address uniqueness and frozen-state checks.
 - [x] S3 presigned task-proof uploads.
 - [x] Policy-first moderation with fail-safe classifier fallback.
@@ -197,10 +197,10 @@ reserve, and insight content source. See audit §8.
 - [x] Verified ledger is balanced after a verified view (user credit + platform
       revenue = advertiser debit) and that replay does not credit twice.
 - [x] Verified moderation over Laya's real `/v1/systemone` protocol: classifier
-      down → `needs_review`/`draft`; clean copy → Laya verdict + reputation
-      adjustment; crypto/prize scams → `auto_rejected`; suspicious TLD →
-      `needs_review` with a `suspicious_tld` reason; blocked term →
-      `auto_rejected` without network.
+      down → `needs_review`/`draft` + flag; clean copy → advisory approve +
+      reputation adjustment; crypto/prize scams → flagged; suspicious TLD →
+      `needs_review` with a `suspicious_tld` reason; blocked term → flagged
+      without network. The admin always records the final decision.
 - [x] Ran the real Laya `v0.4.21` server both from upstream source (Python
       3.13 venv, `torch==2.15.0+cpu`, `[serve]` extra) and from the pinned
       Docker image, with the English checkpoint (`convaiinnovations/laya`,
@@ -216,19 +216,19 @@ reserve, and insight content source. See audit §8.
 - [x] Made non-English verdicts advisory: the client reads `routing.model` and
       forces `needs_review` with `non_english_review`, because the multilingual
       checkpoint scored most clean Spanish/Chinese/Hindi/Arabic ads as fraud on
-      the labelled set. Policy hard-rejects still run first.
+      the labelled set. Policy flags still run first.
 - [x] Added `scripts/laya-bench.mjs` + `scripts/laya-bench-cases.json`
       (`pnpm laya:bench`): 26 labelled ads and task links across five languages;
-      gates on zero clean auto-rejects, ≥80% unsafe recall, and the 4 s budget.
+      gates on zero auto-approvals/rejections, ≥80% unsafe flag recall, and the 4 s budget.
 - [x] Replaced the per-offence `noul` questions with one `choice` over
       legitimate/low-quality/deceptive/fraud: against the real checkpoint the
       old questions scored **every** ad as spam (~1.0), so all campaigns were
-      auto-rejected. Clean ad copy now scores 92 → `auto_approved`.
+      rejected. Clean ad copy now scores 92 and gets an advisory approve.
 - [x] Switched task links to a neutral `normal`/`promo`/`phishing`/`fraud`
       choice and dropped the severity head from task risk; the previous
       `legitimate`/`spam` prompt labelled ordinary X and Chrome Web Store links
       as spam. Clean links now stay in `needs_review`; prize/phishing URLs are
-      rejected.
+      flagged for an admin.
 - [x] Added `infra/laya-host.sh` so the real server can be run without Docker.
 - [x] Updated `infra/laya-stub` to answer the same choice protocol with
       deterministic probabilities.
@@ -252,9 +252,10 @@ reserve, and insight content source. See audit §8.
       routes; verified 429 at the register/login bounds.
 - [x] Persisted refresh sessions with single-use rotation and logout
       revocation; verified reuse of a rotated token returns 401.
-- [x] Added the reviewer API and `/admin` UI for campaigns, A/B variants,
-      tasks, and auditing/frozen payouts. Every decision is written to
-      `fraud_logs`; task approval pays once and payout rejection refunds.
+- [x] Added the reviewer API and a live `/admin` queue for campaigns, A/B
+      variants, tasks, reader/advertiser insights, and auditing/frozen payouts.
+      Every decision is written to `fraud_logs`; task approval pays once and
+      payout rejection refunds.
 - [x] Verified the built extension in real Chromium against a ChatGPT-shaped
       fixture: mount under the new prompt, persist after a completed answer,
       earn at 5 s, flush telemetry, and credit 55% of the bid. Fixed a race
@@ -480,9 +481,10 @@ up infra and seed data without manual edits.
 - [x] Covers advertiser register/login/refresh/logout, token scoping, campaign
       creation through moderation, referral attribution and vesting.
 - [x] Covers the reviewer surface: operator-key rejection, the queue buckets,
-      the advertiser self-activation guard, and campaign/task/payout decisions
-      (including the reward credit and payout debit). `ADMIN_API_KEY` is read
-      from `apps/api/.env` when present, so a plain `pnpm smoke` exercises it.
+      the advertiser self-activation guard, and campaign/task/payout/insight
+      decisions (including the reward credit and payout debit). `ADMIN_API_KEY`
+      is read from `apps/api/.env` when present, so a plain `pnpm smoke`
+      exercises it.
 - [x] Playwright coverage for the web flow and the extension artifacts
       (`playwright-tests/test-system.spec.ts`, run with `npx playwright test`
       against a running web build): public routes at desktop and phone widths
@@ -572,8 +574,8 @@ raw IPs.
 
 - [x] Variant moderation uses the advertiser's real reputation (age, rejected
       and approved campaign counts) — same inputs as base-campaign moderation.
-- [x] Reviewer/admin UI and API for campaigns (`needs_review` → active/rejected),
-      variants, and tasks (`pending` → approved/rejected).
+- [x] Live reviewer/admin UI and API for campaigns (`needs_review` →
+      active/rejected), variants, and tasks (`pending` → approved/rejected).
 - [x] Payout review queue for `auditing` and `frozen` requests, with refund on
       rejection and debit-on-approval for frozen requests.
 - [ ] Appeal flow for rejected tasks and frozen payouts.
@@ -672,10 +674,10 @@ separate token kind, plus a portal sign-in gate. | — | — |
 | B-12 | `@meantime/shared` exports build output, so a fresh production start requires a build. | Confusing failure if run directly. | Documented; keep Turbo ordering. |
 | B-13 | ~~No Docker available in the authoring environment.~~ Resolved: compose ran on a Docker-capable host (Postgres, Redis, s3mock, real Laya) and the smoke suite passed. | — | — |
 | B-14 | Referral attribution rejects same-IP signups (`ip_overlap_with_referrer`). | A referral cannot be exercised from a single client IP — by design. | Testable without weakening it: `pnpm smoke` binds a distinct loopback source address (`localAddress`), because the kernel otherwise always picks 127.0.0.1 as the source. |
-| B-15 | Laya is text-only; task screenshots are never analysed. | Task proofs always need a human (`screenshot_unverified`). | Add an image-capable classifier or a reviewer UI. |
+| B-15 | Laya is text-only; task screenshots are never analysed. | Task proofs always need a human (`screenshot_unverified`); the live admin queue shows the proof key, not the image. | Add an image-capable classifier or presigned proof preview in the reviewer UI. |
 | B-16 | ~~Real Laya was run from source, but the container image is still unbuilt.~~ Resolved: the pinned image builds and serves both the English and multilingual checkpoints; the compose volume is seeded from the cached checkpoints. | — | — |
-| B-17 | The real checkpoint is poorly calibrated for yes/no moderation questions; the original `noul` set scored every ad as spam. Fixed with a `choice` category question (see §1). | Clean copy can still land in `needs_review` (e.g. copy that mentions earning money, or an advertiser with prior rejections). | Covered by `pnpm laya:bench`; tune the 85/40 bands against a larger labelled set. |
-| B-18 | The multilingual checkpoint is badly calibrated for the ad/task prompts: most clean non-English ads score as fraud. | Automatic decisions would reject legitimate non-English advertisers. | Mitigated: non-English verdicts are advisory and forced to `needs_review` (`non_english_review`). A better prompt or a language-specific calibration set is still needed before trusting them. |
+| B-17 | The real checkpoint is poorly calibrated for yes/no moderation questions; the original `noul` set scored every ad as spam. Fixed with a `choice` category question (see §1). | Clean copy can still be flagged (e.g. copy that mentions earning money, or an advertiser with prior rejections), but an admin can override. | Covered by `pnpm laya:bench`; tune the advisory 85 band against a larger labelled set. |
+| B-18 | The multilingual checkpoint is badly calibrated for the ad/task prompts: most clean non-English ads score as fraud. | An advisory flag would still send legitimate non-English advertisers to manual review. | Mitigated: non-English verdicts are advisory and forced to `needs_review` (`non_english_review`). A better prompt or a language-specific calibration set is still needed before trusting them. |
 | B-19 | ~~Referral qualification read the spendable balance.~~ Fixed: it now sums lifetime `ad_revenue_share` ledger credits only, so promotional credits and withdrawals cannot qualify or disqualify a referral. A gross-margin floor also requires the platform's share of that spend to cover the bonus. | — | Covered by `pnpm test` (2 checks) and `pnpm smoke` referral vesting. |
 | B-20 | Referral funding is a gross-margin floor, not a costled P&L; the $1.00 threshold is below the spec's $3.90 illustration and no operating-cost reserve exists. | Rewards remain thin and could become liabilities as volume grows. | Phase 5: make the threshold and cost reserve configurable, add explicit funded/payable states, and net reversals before qualification. Do not raise or pay out without a product decision. |
 | B-21 | ~~The ad widget has no visible "Ad · MeanTime" badge.~~ Fixed: restored a compact 9px mono uppercase "Ad" badge (`.mt-badge`) alongside the headline inside the widget's closed Shadow DOM. Sighted users see an unambiguous "Ad" indicator, fully satisfying invariant §3.13 without consuming an extra row. | — | Covered by Playwright E2E and extension build. |
@@ -738,6 +740,7 @@ A demo is considered working when:
   - Structured into a smooth, graceful V-shaped cradle using hyperbolic vertex smoothing (`yCenter = h * 0.76`, `yEdge = h * 0.20`), keeping the hero headline, paragraph, and CTA buttons completely unhampered and easy to read.
   - Eliminated artificial center pinch while maintaining a continuous traveling waveform across the entire horizontal field.
   - Enhanced electrical power and luminance: 42 strands, multi-octave harmonic micro-arcs, deeper emerald ambient bloom (blur 34-44), and crisp luminous center filaments.
+  - Performance pass without visual change: six harmonics are sampled once per frame and shared across all strands via angle addition, gradient objects are cached per style, and each strand path is built once for both glow and filament strokes. Geometry matches the previous curve to <1e-10 px; a 40-frame geometry benchmark improved ~26x.
 
 ### Remaining gaps after v0.2
 

@@ -113,7 +113,9 @@ updates.
    are sums, not mutable columns.
 9. **Moderation fails closed.** Classifier unavailable ⇒ `needs_review`, never
    `auto_approved`.
-10. **Policy checks run before the classifier** and can hard-reject clear abuse.
+10. **Policy checks run before the classifier** and can flag clear abuse. Laya
+    also only recommends. An admin records every final moderation decision
+    (`auto_approved` / `auto_rejected`); never auto-reject content.
 11. **A/B variants share the campaign budget and bid.** Maximum 3 creatives
     total (base A + B + C).
 12. **One ad at a time per tab.** No stacking.
@@ -215,7 +217,8 @@ updates.
 - Keep the 4s classifier timeout.
 - A non-OK response, malformed body, timeout, or exception must return `null`
   and route to `needs_review`.
-- Reputation adjustments are capped and must not rescue hard-rejected content.
+- Reputation adjustments are capped and must not turn flagged content into an
+  approval. The admin sees the recommendation and decides.
 - The real classifier is open-source Laya (`laya-serve`, TypeSafe Jev
   `/v1/systemone`), not a chat model. Keep the request/response mapping in
   `apps/api/src/moderation/laya.ts` aligned with upstream.
@@ -224,7 +227,10 @@ updates.
   Do not reintroduce per-offence `noul` questions; the real checkpoint scores
   essentially every ad as spam.
 - Laya is text-only. It can judge ad copy and links, not task screenshots; do
-  not auto-approve a screenshot-bearing task on a text-only verdict.
+  not auto-approve or auto-reject a screenshot-bearing task on a text-only
+  verdict. Every submission waits for an admin.
+- Payout trust scores are advisory risk signals. Every non-frozen payout waits
+  for an admin; frozen requests are debited only on approval.
 - The local `infra/laya-stub` is an offline test double, not a production
   classifier. Do not describe it as a real ML model.
 

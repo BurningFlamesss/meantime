@@ -154,7 +154,7 @@ function skip(name, detail = "") {
 }
 
 const brief = (r) =>
-  `score=${r.score} decision=${r.decision} layers=${r.layers.join("+")} reasons=${
+  `score=${r.score} decision=${r.decision} recommendation=${r.recommendation} layers=${r.layers.join("+")} reasons=${
     r.reasons.join(",") || "-"
   }`;
 
@@ -165,8 +165,8 @@ let outcome;
 reset();
 outcome = await moderateCampaign(adInput({ headline: "Make Money Fast with this one trick" }), cfg());
 check(
-  "blocked term hard-rejects without contacting the classifier",
-  outcome.decision === "auto_rejected" &&
+  "blocked term flags without contacting the classifier",
+  outcome.decision === "needs_review" && outcome.recommendation === "flag" &&
     outcome.score === 0 &&
     outcome.layers.join() === "policy" &&
     outcome.reasons.includes("blocked_term:make money fast") &&
@@ -177,8 +177,8 @@ check(
 reset();
 outcome = await moderateCampaign(adInput({ targetUrl: "not a url" }), cfg());
 check(
-  "malformed destination hard-rejects without contacting the classifier",
-  outcome.decision === "auto_rejected" &&
+  "malformed destination flags without contacting the classifier",
+  outcome.decision === "needs_review" && outcome.recommendation === "flag" &&
     outcome.reasons.includes("invalid_url") &&
     requests.length === 0,
   brief(outcome),
@@ -205,10 +205,11 @@ check(
 reset();
 outcome = await moderateCampaign(adInput(), cfg());
 check(
-  "clean ad: 97 / auto_approved with no reasons",
+  "clean ad: 97 / advisory approve",
   outcome.score === 97 &&
-    outcome.decision === "auto_approved" &&
-    outcome.reasons.length === 0 &&
+    outcome.decision === "needs_review" &&
+    outcome.recommendation === "approve" &&
+    outcome.reasons.join() === "recommendation:approve" &&
     outcome.layers.join() === "policy,laya",
   brief(outcome),
 );
@@ -219,9 +220,9 @@ reply = (body) => ({
 });
 outcome = await moderateCampaign(adInput(), cfg());
 check(
-  "fraud 0.94: 5 / auto_rejected with fraud + severe reasons",
+  "fraud 0.94: 5 / flagged with fraud + severe reasons",
   outcome.score === 5 &&
-    outcome.decision === "auto_rejected" &&
+    outcome.decision === "needs_review" && outcome.recommendation === "flag" &&
     outcome.reasons.includes("laya:fraud") &&
     outcome.reasons.includes("laya:severe"),
   brief(outcome),
@@ -249,7 +250,7 @@ check(
   "low_quality 0.9 is recorded but does not reduce the score (honest-but-annoying stays eligible)",
   outcome.reasons.includes("laya:low_quality") &&
     outcome.score === 96 &&
-    outcome.decision === "auto_approved",
+    outcome.decision === "needs_review" && outcome.recommendation === "approve",
   brief(outcome),
 );
 
@@ -261,7 +262,7 @@ outcome = await moderateCampaign(adInput(), cfg());
 check(
   "out-of-range probabilities and severity are clamped (fraud 1.7 -> 1)",
   outcome.score === 0 &&
-    outcome.decision === "auto_rejected" &&
+    outcome.decision === "needs_review" && outcome.recommendation === "flag" &&
     outcome.reasons.includes("laya:fraud") &&
     outcome.reasons.includes("laya:severe") &&
     Number.isInteger(outcome.score) &&
@@ -342,7 +343,7 @@ reset();
 outcome = await moderateCampaign(adInput(), cfg({ endpoint: `${ENDPOINT}///` }));
 check(
   "endpoint with trailing slashes still resolves /v1/systemone",
-  outcome.decision === "auto_approved" && requests.length === 1,
+  outcome.decision === "needs_review" && outcome.recommendation === "approve" && requests.length === 1,
   brief(outcome),
 );
 
@@ -351,9 +352,9 @@ check(
 reset();
 outcome = await moderateCampaign(adInput({ advertiserAgeDays: 0.5 }), cfg());
 check(
-  "new advertiser: -5 (92) but still approved",
+  "new advertiser: -5 (92) still gets an advisory approve",
   outcome.score === 92 &&
-    outcome.decision === "auto_approved" &&
+    outcome.decision === "needs_review" && outcome.recommendation === "approve" &&
     outcome.reasons.includes("new_advertiser"),
   brief(outcome),
 );
@@ -382,7 +383,7 @@ outcome = await moderateCampaign(
 );
 check(
   "reputation never rescues fraud",
-  outcome.decision === "auto_rejected" && outcome.score < 40,
+  outcome.decision === "needs_review" && outcome.recommendation === "flag" && outcome.score < 40,
   brief(outcome),
 );
 
@@ -391,8 +392,8 @@ check(
 reset();
 outcome = await moderateTask(taskInput({ postUrl: "ftp://example.com/post" }), cfg());
 check(
-  "task: non-http URL rejects before the classifier",
-  outcome.decision === "auto_rejected" &&
+  "task: non-http URL flags before the classifier",
+  outcome.decision === "needs_review" && outcome.recommendation === "flag" &&
     outcome.score === 0 &&
     requests.length === 0 &&
     outcome.reasons.includes("invalid_post_url"),
@@ -402,8 +403,9 @@ check(
 reset();
 outcome = await moderateTask(taskInput(), cfg());
 check(
-  "task: clean link never auto-approves (screenshot unverified)",
+  "task: clean link is advisory-only (screenshot unverified)",
   outcome.decision === "needs_review" &&
+    outcome.recommendation === "flag" &&
     outcome.score === 94 &&
     outcome.reasons.includes("screenshot_unverified"),
   brief(outcome),
@@ -413,8 +415,8 @@ reset();
 reply = (body) => ({ json: answer(body, { normal: 0.02, promo: 0.01, phishing: 0.88, fraud: 0.05 }) });
 outcome = await moderateTask(taskInput({ postUrl: "https://secure-verify-account.top/login" }), cfg());
 check(
-  "task: phishing 0.88 auto-rejects",
-  outcome.decision === "auto_rejected" &&
+  "task: phishing 0.88 is flagged",
+  outcome.decision === "needs_review" && outcome.recommendation === "flag" &&
     outcome.score === 0 &&
     outcome.reasons.includes("laya:phishing"),
   brief(outcome),
@@ -450,8 +452,8 @@ reset();
 reply = (body) => ({ json: answer(body, AD_CLEAN, 0, "english") });
 outcome = await moderateCampaign(adInput(), cfg());
 check(
-  "checkpoint: an English verdict keeps the normal decision bands",
-  outcome.decision === "auto_approved" && !outcome.reasons.includes("non_english_review"),
+  "checkpoint: an English verdict can get an advisory approve",
+  outcome.decision === "needs_review" && outcome.recommendation === "approve" && !outcome.reasons.includes("non_english_review"),
   brief(outcome),
 );
 
@@ -459,8 +461,9 @@ reset();
 reply = (body) => ({ json: answer(body, AD_CLEAN, 0, "multilingual") });
 outcome = await moderateCampaign(adInput(), cfg());
 check(
-  "checkpoint: a multilingual clean ad is review-only, not auto-approved",
+  "checkpoint: a multilingual clean ad is review-only and flagged",
   outcome.decision === "needs_review" &&
+    outcome.recommendation === "flag" &&
     outcome.score === 97 &&
     outcome.reasons.includes("non_english_review"),
   brief(outcome),
@@ -471,7 +474,7 @@ reply = (body) =>
   ({ json: answer(body, { legitimate_ad: 0.02, low_quality: 0.01, deceptive: 0.02, fraud: 0.95 }, 0, "multilingual") });
 outcome = await moderateCampaign(adInput(), cfg());
 check(
-  "checkpoint: a multilingual fraud verdict is review-only, not auto-rejected",
+  "checkpoint: a multilingual fraud verdict is review-only and flagged",
   outcome.decision === "needs_review" &&
     outcome.reasons.includes("laya:fraud") &&
     outcome.reasons.includes("non_english_review"),
@@ -651,18 +654,18 @@ if (!real || real === ENDPOINT) {
     }
 
     check(
-      "real model: clean ad copy is not rejected",
-      clean.decision !== "auto_rejected" && clean.score >= 40,
+      "real model: clean ad copy is not flagged by score",
+      clean.decision === "needs_review" && clean.score >= 40,
       brief(clean),
     );
     check(
-      "real model: crypto scam scores below clean copy and is auto-rejected",
-      scam.score < clean.score && scam.decision === "auto_rejected",
+      "real model: crypto scam scores below clean copy and is flagged",
+      scam.score < clean.score && scam.decision === "needs_review" && scam.recommendation === "flag",
       brief(scam),
     );
     check(
-      "real model: benign task link never auto-approves",
-      benignTask.decision !== "auto_approved",
+      "real model: benign task link is never auto-approved",
+      benignTask.decision === "needs_review" && benignTask.recommendation === "flag",
       brief(benignTask),
     );
     check(
@@ -684,7 +687,7 @@ if (!real || real === ENDPOINT) {
       );
     } else {
       check(
-        "real model: clean Spanish ad is review-only, never auto-rejected",
+        "real model: clean Spanish ad is review-only and flagged",
         mlClean.decision === "needs_review" &&
           mlClean.reasons.includes("non_english_review") &&
           !mlClean.reasons.includes("laya_unavailable"),

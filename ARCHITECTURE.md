@@ -362,29 +362,33 @@ column. This prevents drift but makes balance reads aggregate queries.
 ```mermaid
 flowchart LR
   IN["Campaign copy / task proof"] --> POL["Policy scan<br/>blocked terms · URL · TLD · repetition"]
-  POL -->|hard reject| REJ["auto_rejected"]
+  POL -->|clear abuse| FLAG["needs_review<br/>recommendation:flag"]
   POL -->|pass| LAYA["POST /v1/systemone<br/>{state: {post}, questions: shape · severity}"]
-  LAYA -->|unreachable/timeout| REV["needs_review<br/>score 50"]
+  LAYA -->|unreachable/timeout| FLAG
   LAYA -->|answers| MAP["choice category<br/>0.95·P(fraud) + 0.55·P(deceptive)<br/>+ 0.15·P(low_quality) → 0–100"]
   MAP --> ADJ["reputation adjustment<br/>prior rejects · new advertiser · approvals"]
-  ADJ --> DEC{"score bands"}
-  DEC -->|">=85"| APP["auto_approved"]
-  DEC -->|"<40"| REJ
-  DEC -->|"40–84"| REV
+  ADJ --> REC{"advisory recommendation"}
+  REC -->|">=85"| APPROVE["needs_review<br/>recommendation:approve"]
+  REC -->|"<85"| FLAG
+  APPROVE --> ADMIN["admin final decision"]
+  FLAG --> ADMIN
 ```
 
-Policy checks are authoritative for clear abuse and do not call the model.
-Reputation can nudge a score at the margins but cannot rescue bad content.
+Policy checks can flag clear abuse without calling the model, but they do not
+make the final call. Reputation can nudge a score at the margins but cannot
+rescue bad content. Every row is stored as `needs_review`; the admin's review
+writes the final `auto_approved` or `auto_rejected` value and `fraud_logs`
+entry.
 
 Laya answers one `choice` question over four mutually exclusive categories
 (`legitimate_ad`, `low_quality`, `deceptive`, `fraud`) plus a severity `score`.
 Risk is `0.95·P(fraud) + 0.55·P(deceptive) + 0.15·P(low_quality)`; the low
-quality category is not fraud and must never by itself trigger a rejection.
+quality category is not fraud and must never by itself trigger a flag.
 The state includes an explicit context paragraph explaining that the artefact
 is a short, labelled sponsor line in a browser extension and that ordinary
 marketing language is permitted — without it the checkpoint reads any ad as
 spam. If the model's own `legitimate_ad` probability is ≥0.5, the score is
-floored at 60 (human review) so a residual tail cannot auto-reject an ad the
+floored at 60 (human review) so a residual tail cannot flag an ad the
 model itself considers legitimate.
 
 The alternative — a `noul` per offence ("Is this advertisement spam?") — is not
@@ -397,9 +401,9 @@ severity head are not risk inputs for tasks: ordinary social URLs are commonly
 promotional, and the severity head rates them "minor".
 
 Laya is a text classifier, so the task path sends the claimed post URL rather
-than the screenshot. It can reject an obvious phishing/scam link, but a clean
-link still stops at `needs_review` with `screenshot_unverified`; there is no
-automatic approval of task proofs.
+than the screenshot. It can flag an obvious phishing/scam link, but a clean
+link also stops at `needs_review` with `screenshot_unverified`; there is no
+automatic approval or rejection of task proofs.
 
 The self-hosted server preloads `english,multilingual` and sets
 `LAYA_DEFAULT_MODEL=english`. Laya's detector cannot identify a language from a
@@ -415,8 +419,8 @@ score is still returned for ordering but the decision is forced to
 calibrated for these ad/task prompts: on the labelled set in
 `scripts/laya-bench-cases.json` it scored most clean Spanish, Chinese, Hindi,
 and Arabic ads as `fraud` (several above p=0.99), so trusting it would reject
-legitimate advertisers. Deterministic policy checks still run first and remain
-authoritative.
+legitimate advertisers. Deterministic policy checks still run first and can
+flag abuse independently of the model.
 
 ### 5.6 Geo and privacy flow
 
@@ -541,15 +545,15 @@ tasks, and reviewer routes are rate-limited per IP/user.
 | `GET` | `/me/balance` | user | Available/pending/lifetime/threshold. |
 | `GET` | `/me/impressions` | user | Last 100 transparency entries. |
 | `POST` | `/tasks/presign` | user | Presigned S3 PUT URL (15 min). |
-| `POST` | `/tasks/submit` | user | Moderate and optionally pay a proof. |
+| `POST` | `/tasks/submit` | user | Moderate a proof and hold it for an admin decision. |
 | `GET` | `/tasks/mine` | user | Last 50 submissions. |
-| `POST` | `/payouts/request` | user | Threshold, uniqueness, trust audit, ledger debit. |
+| `POST` | `/payouts/request` | user | Threshold, uniqueness, advisory trust check, debit unless frozen. |
 | `GET` | `/me/referrals` | user | Code, link, counts, earned. |
 | `POST` | `/advertiser/register` | — | Create advertiser, token + refresh session. |
 | `POST` | `/advertiser/login` | — | Verify Argon2 hash, token + refresh session. |
 | `POST` | `/advertiser/refresh` | — | Rotate a single-use advertiser refresh session. |
 | `POST` | `/advertiser/logout` | — | Revoke an advertiser refresh session. |
-| `POST` | `/advertiser/campaigns` | advertiser | Create + moderate campaign. |
+| `POST` | `/advertiser/campaigns` | advertiser | Create as draft + moderate campaign. |
 | `GET` | `/advertiser/campaigns` | advertiser | List own campaigns. |
 | `POST` | `/advertiser/campaigns/:id/activate` | advertiser | Activate own campaign. |
 | `GET` | `/advertiser/campaigns/:id/stats` | advertiser | Aggregate performance. |
@@ -557,11 +561,13 @@ tasks, and reviewer routes are rate-limited per IP/user.
 | `POST` | `/advertiser/campaigns/:id/variants` | advertiser | Add moderated B/C variant (max 2). |
 | `GET` | `/advertiser/campaigns/:id/variants` | advertiser | Variants + per-variant stats. |
 | `POST` | `/ads/click` | user | Verify the lease, then record an idempotent CTA click. |
-| `GET` | `/admin/queue` | admin key | Campaigns, variants, tasks, and payouts awaiting review. |
+| `GET` | `/admin/queue` | admin key | Campaigns, variants, and tasks awaiting review. |
 | `POST` | `/admin/campaigns/:id/review` | admin key | Approve/reject a campaign; audited. |
 | `POST` | `/admin/variants/:id/review` | admin key | Approve/reject an A/B variant; audited. |
 | `POST` | `/admin/tasks/:id/review` | admin key | Resolve a task proof and pay once. |
-| `POST` | `/admin/payouts/:id/review` | admin key | Approve/reject a payout; rejection refunds an auditing debit. |
+| `POST` | `/admin/payouts/:id/review` | admin key | Final approve/reject; approval of a frozen request debits, rejection of an auditing request refunds. |
+| `GET` | `/admin/insights` | admin key | Insights awaiting review, plus rejected/suspended rows. |
+| `POST` | `/admin/insights/:id/review` | admin key | Publish, reject, or suspend an insight; audited. |
 
 Advertiser access tokens live one hour and are backed by a persisted refresh
 session, so a portal session can be rotated and revoked. `/r/:code` is a web
@@ -670,10 +676,12 @@ erDiagram
 
 - Deterministic blocked terms and URL validation run before the classifier.
 - Classifier timeout is 4 s; errors and non-2xx responses return `null`.
-- `null` always maps to `needs_review` with score 50.
-- Social tasks use a stricter auto-approve band (90).
-- `needs_review` campaigns, variants, tasks, and audits are surfaced in
-  `/admin`; every decision is written to `fraud_logs` with the reviewer note.
+- `null` always maps to `needs_review` with score 50 and `recommendation:flag`.
+- No score auto-approves or auto-rejects: every campaign, variant, task, and
+  insight is stored as `needs_review` with an advisory recommendation.
+- `needs_review` campaigns, variants, tasks, and payouts are surfaced in
+  `/admin`; the human review writes the final stored decision and a
+  `fraud_logs` entry with the reviewer note.
 - Task proofs must exist in object storage, be PNG/JPEG/WebP, and be at most
   5 MB before they can enter review; the image contents are still not
   interpreted by the text-only classifier.
@@ -758,7 +766,7 @@ window); the raw IPs cannot be re-hashed because they were never stored.
 |---|---|
 | Redis down | Lease replay falls back to the `ad_leases.consumed_at` database check. |
 | PostgreSQL down | Requests fail 500; no credit is issued. |
-| Moderation service down/timeout | Content routes to `needs_review`; never auto-approved. |
+| Moderation service down/timeout | Content routes to `needs_review` with a flag recommendation; an admin decides. |
 | Object storage down | Task proof upload fails; no task can be submitted. |
 | API unreachable from extension | Prefetch is skipped; existing cached ads continue to serve. |
 | Telemetry flush fails | Events are restored to the bounded local queue. |
@@ -896,21 +904,22 @@ Verified:
 - Moderation against the **real checkpoints** (`pnpm laya:check` 46/46,
   including real-model probes): `GET /health` reports
   `loaded: ["english","multilingual"]` on CPU; clean English ad copy scores 82
-  and lands in `needs_review`; a crypto scam scores 10 and is `auto_rejected`;
-  a benign task link scores 93 and stays in `needs_review` with
-  `screenshot_unverified`; a phishing link scores 7 and is `auto_rejected`.
+  and lands in `needs_review` with `recommendation:approve`; a crypto scam
+  scores 10 and is flagged with `recommendation:flag`; a benign task link
+  scores 93 and stays in `needs_review` with `screenshot_unverified`; a
+  phishing link scores 7 and is flagged, never auto-rejected.
   Non-English probes are routed to `multilingual`, kept in `needs_review` with
   `non_english_review`, and still carry the model's fraud/phishing reason for
   the reviewer. Every ad and task inference stays under 650 ms, well inside the
   4 s budget, and a timeout still routes to `needs_review`.
 - Labelled decision benchmark (`pnpm laya:bench`, 26 cases across English,
-  Spanish, Chinese, Hindi, and Arabic): zero auto-rejections of labelled clean
-  or normal content, 11 of 12 labelled fraud/phishing items rejected or flagged
-  (92%, gate 80%), and max inference under 1.5 s. The multilingual checkpoint had
-  the worse calibration — 5 of 6 clean non-English ads scored as fraud — which
-  is why non-English verdicts are advisory rather than decisive.
-- Task moderation rejects a suspicious link and leaves a clean link in
-  `needs_review` with `screenshot_unverified`.
+  Spanish, Chinese, Hindi, and Arabic): zero auto-approvals or auto-rejections;
+  every case is `needs_review`, 11 of 12 labelled fraud/phishing items are
+  flagged (92%, gate 80%), and max inference is under 1.5 s. The multilingual
+  checkpoint had the worse calibration — 5 of 6 clean non-English ads scored as
+  fraud — which is why non-English verdicts are advisory rather than decisive.
+- Task moderation flags a suspicious link and leaves a clean link in
+  `needs_review` with `screenshot_unverified`; neither is paid without an admin.
 - The end-to-end earn loop on the rebuilt API: prefetch → 5.2 s verified
   telemetry event → `earnedMicro: 11000` (55% of a 20,000 µ$ bid) → balance and
   impression list.
@@ -958,8 +967,9 @@ through `insightPreferences` → `insightDeliveries`; reads/clicks write
 `interestInteractions` and update the delivery row. This path deliberately does
 not touch `adLeases`, `impressions`, `ledgerEntries`, or campaign spend, so an
 insight can never be billed as an ad. `POST /advertiser/insights` runs the same
-policy/Laya moderation as campaigns but always stores `needs_review` unless
-policy hard-rejects; an operator publishes it through `/admin/insights/:id/review`.
+policy/Laya moderation as campaigns and always stores `needs_review` with an
+advisory recommendation; an operator publishes it through
+`/admin/insights/:id/review`.
 
 ### Interest inference
 

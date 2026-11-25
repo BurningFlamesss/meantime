@@ -217,15 +217,9 @@ export async function userRoutes(app: FastifyInstance, ctx: AppContext) {
       layaCfg,
     );
 
-    const status =
-      moderation.decision === "auto_approved"
-        ? "approved"
-        : moderation.decision === "auto_rejected"
-          ? "rejected"
-          : "pending";
-
-    // Insert and (if approved) pay in one transaction. The unique (user, post)
-    // index makes a duplicate submission a no-op instead of a second reward.
+    // Laya only advises; every task waits for an operator, who also verifies
+    // the screenshot. The unique (user, post) index makes a duplicate
+    // submission a no-op instead of a second reward.
     const task = await ctx.db.transaction(async (tx) => {
       const [created] = await tx
         .insert(socialTasks)
@@ -235,7 +229,7 @@ export async function userRoutes(app: FastifyInstance, ctx: AppContext) {
           postUrl: body.postUrl,
           screenshotKey,
           rewardMicro: BigInt(SOCIAL_TASK_REWARD_USD),
-          status,
+          status: "pending",
           moderationDecision: moderation.decision,
           moderationScore: moderation.score,
           moderationReasons: moderation.reasons,
@@ -244,17 +238,6 @@ export async function userRoutes(app: FastifyInstance, ctx: AppContext) {
         .returning();
       if (!created) return null;
 
-      if (status === "approved") {
-        await postTransfer(tx, {
-          entryType: "social_task_reward",
-          from: ACCOUNTS.platformPromoLiability,
-          to: ACCOUNTS.user(auth.userId!),
-          amountMicro: BigInt(SOCIAL_TASK_REWARD_USD),
-          referenceType: "social_task",
-          referenceId: created.id,
-          memo: `Social task (${body.taskType}) auto-approved by Laya`,
-        });
-      }
       return created;
     });
 
@@ -302,8 +285,10 @@ export async function userRoutes(app: FastifyInstance, ctx: AppContext) {
 
       const trust = await computeTrustScore(tx, userId);
       const verdict = verdictFor(trust.total);
-      const status =
-        verdict === "auto_approve" ? "approved" : verdict === "manual_review" ? "auditing" : "frozen";
+      // The trust score is advisory too: every request waits for an operator.
+      // Low trust is frozen (not debited) so a reviewer can reject it without
+      // a refund; everything else is audited and debited at request time.
+      const status = verdict === "freeze" ? "frozen" : "auditing";
 
       const open = await tx
         .select({ id: payoutRequests.id })
@@ -624,19 +609,15 @@ export async function advertiserRoutes(app: FastifyInstance, ctx: AppContext) {
       layaCfg,
     );
 
-    const status =
-      moderation.decision === "auto_approved"
-        ? "active"
-        : moderation.decision === "auto_rejected"
-          ? "rejected"
-          : "draft"; // needs_review sits in draft until a human acts
+    // Laya's verdict is advisory. New and edited campaigns stay in draft until
+    // an operator approves them; status becomes active only after review.
 
     const [campaign] = await ctx.db
       .insert(campaigns)
       .values({
         advertiserId: auth.advertiserId,
         name: body.name,
-        status,
+        status: "draft",
         headline: body.headline,
         bodyText: body.bodyText,
         ctaText: body.ctaText,

@@ -12,7 +12,8 @@ import type { LedgerTx } from "../ledger.js";
 
 /**
  * Layer 5 — Composite trust score for pre-withdrawal review.
- * Ts ∈ [0, 100]; ≥80 auto-approve, 50–79 manual review, <50 freeze.
+ * Ts ∈ [0, 100] is advisory: ≥50 requests enter `auditing` (debited), <50
+ * enters `frozen` (not debited). An admin approves or rejects every request.
  *
  * Accepts the connection or an open transaction handle so the payout flow
  * can compute the score under the user row lock, inside the same
@@ -136,10 +137,10 @@ export async function computeTrustScore(
   };
 }
 
-export type PayoutVerdict = "auto_approve" | "manual_review" | "freeze";
+export type PayoutVerdict = "standard" | "manual_review" | "freeze";
 
 export function verdictFor(score: number): PayoutVerdict {
-  if (score >= TRUST.AUTO_APPROVE) return "auto_approve";
+  if (score >= TRUST.AUTO_APPROVE) return "standard";
   if (score >= TRUST.MANUAL_REVIEW) return "manual_review";
   return "freeze";
 }

@@ -36,6 +36,19 @@ const milestoneStatusSchema = z.object({
   status: z.enum(["active", "paused", "retired"]),
 });
 
+type Recommendation = "approve" | "flag";
+
+/** Read Laya's advisory marker from the stored reasons; absent means flag. */
+function recommendationOf(reasons: string[] | null | undefined): Recommendation {
+  return reasons?.includes("recommendation:approve") ? "approve" : "flag";
+}
+
+function withRecommendation<T extends { moderationReasons: string[] | null | undefined }>(
+  row: T,
+): T & { recommendation: Recommendation } {
+  return { ...row, recommendation: recommendationOf(row.moderationReasons) };
+}
+
 function adminAuthorized(req: FastifyRequest, ctx: AppContext): "ok" | "disabled" | "denied" {
   const configured = ctx.env.ADMIN_API_KEY;
   if (!configured) return "disabled"; // fail closed when no reviewer key is configured
@@ -100,9 +113,9 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
           createdAt: campaigns.createdAt,
         })
         .from(campaigns)
-        // By default, everything that is not auto-approved is visible to a reviewer,
-        // including auto-rejected copy. `filter=active|rejected|all` lets admins inspect
-        // and overturn any decision in either direction.
+        // By default, everything that is not approved is visible to a reviewer,
+        // including previously rejected copy. `filter=active|rejected|all` lets
+        // admins inspect and overturn any decision in either direction.
         .where(campaignWhere)
         .limit(50),
       ctx.db
@@ -112,6 +125,7 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
           label: campaignVariants.label,
           headline: campaignVariants.headline,
           bodyText: campaignVariants.bodyText,
+          moderationDecision: campaignVariants.moderationDecision,
           moderationScore: campaignVariants.moderationScore,
           moderationReasons: campaignVariants.moderationReasons,
         })
@@ -154,9 +168,9 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
     ]);
 
     return {
-      campaigns: campaignRows,
-      variants: variantRows,
-      tasks: taskRows,
+      campaigns: campaignRows.map((row) => withRecommendation(row)),
+      variants: variantRows.map((row) => withRecommendation(row)),
+      tasks: taskRows.map((row) => withRecommendation(row)),
       payouts: payoutRows,
     };
   });
@@ -190,7 +204,7 @@ export async function adminRoutes(app: FastifyInstance, ctx: AppContext) {
       .orderBy(desc(campaigns.createdAt))
       .limit(limit);
 
-    return { campaigns: rows };
+    return { campaigns: rows.map((row) => withRecommendation(row)) };
   });
 
   app.post("/admin/campaigns/:id/review", async (req, reply) => {
