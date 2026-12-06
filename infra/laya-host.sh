@@ -20,6 +20,14 @@ if [ ! -x "$PY" ]; then
 fi
 
 if ! "$PY" -c 'import laya, fastapi, uvicorn' >/dev/null 2>&1; then
+  # A venv links to the system python3. After a Python upgrade or downgrade it
+  # points at a new interpreter that cannot see the old site-packages (and may
+  # have no pip), so installing into it fails halfway. Say so and stop.
+  if ! "$PY" -m pip --version >/dev/null 2>&1; then
+    echo "the virtualenv at $VENV_DIR is unusable (no pip; was it built with another Python?)." >&2
+    echo "move it aside or delete it and rerun, or set LAYA_VENV_DIR to a working one." >&2
+    exit 1
+  fi
   echo "installing laya[serve]==0.4.21 (CPU torch)" >&2
   # The CPU index avoids pulling several GB of CUDA wheels.
   "$PY" -m pip install --index-url https://download.pytorch.org/whl/cpu torch

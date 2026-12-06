@@ -1,0 +1,13 @@
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:5433:5432"
+  redis:
+    ports: !override
+      - "127.0.0.1:6379:6379"
+  s3mock:
+    ports: !override
+      - "127.0.0.1:9002:9090"
+  laya-stub:
+    ports: !override
+      - "127.0.0.1:8080:8080"

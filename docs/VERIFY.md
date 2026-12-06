@@ -14,8 +14,9 @@ pnpm db:migrate                        # applies apps/api/drizzle
 pnpm db:seed                           # demo advertiser + 2 campaigns
 ```
 
-Expected: `Migrations applied.` then `Seeded demo advertiser and 2 campaigns.`
-(repeated seed runs print `Seed already applied.`).
+Expected: `Migrations applied.` then `Seed complete (demo advertiser/campaigns,
+editorial insights, reward milestones).` Re-running the seed is idempotent and
+prints the same completion line.
 
 Sanity query:
 
@@ -139,7 +140,7 @@ Full surface check:
 pnpm smoke   # loads apps/api/.env, including ADMIN_API_KEY
 ```
 
-`scripts/smoke.mjs` runs 30 checks: advertiser register/login/refresh/logout,
+`scripts/smoke.mjs` runs the API surface checks: advertiser register/login/refresh/logout,
 token scoping, campaign creation through moderation, a verified 5-second view
 paying 55%, and referral attribution plus vesting. It also exercises the
 reviewer surface — operator-key rejection, the queue buckets, the
@@ -214,3 +215,22 @@ following must return no rows:
 psql "$DATABASE_URL" -c 'select column_name from information_schema.columns
   where table_name = '\''users'\'' and column_name = '\''signup_ip'\'';'
 ```
+
+## 10. Growth-surface checks (v0.2)
+
+```bash
+# Insight inventory exists and is published
+psql "$DATABASE_URL" -c "select count(*) from insights where editorial_status = 'published';"
+
+# Reward milestones are configured (physical rewards intentionally paused)
+psql "$DATABASE_URL" -c "select name, status, required_verified_views from reward_milestones order by required_verified_views;"
+
+# Rotation metadata is populated on paid impressions
+psql "$DATABASE_URL" -c "select count(*) from impressions where rotation_index > 0;"
+
+# Insights never create ledger entries
+psql "$DATABASE_URL" -c "select count(*) from ledger_entries where reference_type = 'insight';"
+```
+
+Expected: at least five published insights, three milestones, and zero
+insight-referenced ledger entries. Rotation counts depend on real extension use.

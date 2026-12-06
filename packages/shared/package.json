@@ -27,6 +27,10 @@
     "./platforms": {
       "types": "./dist/platforms.d.ts",
       "default": "./dist/platforms.js"
+    },
+    "./pill": {
+      "types": "./dist/pill.d.ts",
+      "default": "./dist/pill.js"
     }
   },
   "scripts": {

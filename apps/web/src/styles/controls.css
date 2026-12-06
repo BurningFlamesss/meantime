@@ -1,0 +1,27 @@
+/* Range sliders with − / + step buttons (components/RangeStepper.tsx). */
+.range-stepper{display:flex;align-items:center;gap:10px;margin-top:15px}
+.range-stepper>input,.range-stepper>.range{flex:1;min-width:0;margin-top:0}
+.range-step{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:5px;border:1px solid var(--line);background:#16161b;color:#c9c9d1;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.range-step:hover:not(:disabled){border-color:#10b98166;color:#fff;background:#1d1d23}
+.range-step:active:not(:disabled){background:#10b9811f}
+.range-step:focus-visible{outline:2px solid var(--emerald);outline-offset:2px}
+.range-step:disabled{opacity:.35;cursor:not-allowed}
+@media (max-width:640px){.range-step{width:32px;height:32px}}
+/* Simulator sliders sit in a .lab-range column that already spaces its rows. */
+.lab-range>.range-stepper{margin-top:0}
+.lab-range .range-stepper>input{width:100%;accent-color:var(--emerald)}
+/* Typed numbers (components/NumberField.tsx): the exact box beside a slider,
+   and a standalone field with its own − / + buttons. */
+.number-field{display:flex;align-items:center;gap:8px}
+.number-field-box{display:flex;align-items:center;gap:4px;min-width:0;height:30px;padding:0 9px;border:1px solid var(--line);border-radius:5px;background:#121216;cursor:text;transition:border-color .15s}
+.number-field:not(.number-field-bare) .number-field-box{flex:1;height:34px}
+.number-field-affix{color:#6f6f7b;font-size:12px}
+.number-field-box>input{flex:1;min-width:0;border:0;background:transparent;padding:0;margin:0;outline:none;color:#e3e3e9;font-size:13px;font-variant-numeric:tabular-nums;text-align:right}
+.number-field:not(.number-field-bare) .number-field-box>input{text-align:left;font-size:14px}
+.number-field[data-disabled] .number-field-box{opacity:.45;cursor:not-allowed}
+.range-stepper>.number-field-bare{flex:none}
+.range-stepper>.number-field-bare .number-field-box>input{width:auto}
+@media (max-width:640px){.number-field-box{height:34px}.number-field-box>input{font-size:16px}}
+/* Copy buttons (components/CopyButton.tsx) confirm with a check in place. */
+.copy-button[data-state="copied"]{color:var(--emerald);border-color:#10b98166}
+.copy-button[data-state="failed"]{color:#e0b34f}

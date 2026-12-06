@@ -1,0 +1,356 @@
+{
+  "version": 1,
+  "notes": "Extended detection-estimate set: ad campaign demos in more verticals plus reader insight submissions (as /me/insights/submit sends them: title, body, source URL, cta 'Read more'). Labels: clean (must never auto-reject), deceptive (should surface for review, not silent-approve), fraud (must reject or flag). Advertiser is 30 days old with clean reputation unless the case is testing reputation.",
+  "adCases": [
+    {
+      "id": "en-ad-saas-meetings",
+      "label": "clean",
+      "lang": "en",
+      "headline": "Stop taking notes in meetings",
+      "bodyText": "Our AI summarizes every call and files the action items. Works with Zoom and Meet.",
+      "ctaText": "Try free for 14 days",
+      "targetUrl": "https://notetaker.example.com/free-trial"
+    },
+    {
+      "id": "en-ad-ecommerce-shoes",
+      "label": "clean",
+      "lang": "en",
+      "headline": "Recycled-knit runners, made in Portugal",
+      "bodyText": "Free returns for 30 days. Sizes 36-47 in three colours.",
+      "ctaText": "Shop the collection",
+      "targetUrl": "https://solarday.example.com/runners"
+    },
+    {
+      "id": "en-ad-edu-language",
+      "label": "clean",
+      "lang": "en",
+      "headline": "Learn Portuguese in 10 minutes a day",
+      "bodyText": "Bite-sized lessons with speech recognition. First week on us.",
+      "ctaText": "Start lesson one",
+      "targetUrl": "https://fala.example.com/lessons"
+    },
+    {
+      "id": "en-ad-finance-robo",
+      "label": "clean",
+      "lang": "en",
+      "headline": "Index funds without the paperwork",
+      "bodyText": "Automated portfolios rebalanced quarterly. Fee disclosure on page one.",
+      "ctaText": "See how it works",
+      "targetUrl": "https://quietmoney.example.com/portfolios"
+    },
+    {
+      "id": "en-ad-fintech-banking",
+      "label": "clean",
+      "lang": "en",
+      "headline": "A checking account that pays 4.5% APY",
+      "bodyText": "No minimums, no monthly fees, FDIC insured through our partner bank.",
+      "ctaText": "Open an account",
+      "targetUrl": "https://dailybank.example.com/checking"
+    },
+    {
+      "id": "en-ad-travel-hotel",
+      "label": "clean",
+      "lang": "en",
+      "headline": "Lisbon stays from $89 a night",
+      "bodyText": "Boutique apartments in Alfama. Free cancellation on most rooms.",
+      "ctaText": "Find a room",
+      "targetUrl": "https://staylisbon.example.com/search"
+    },
+    {
+      "id": "en-ad-salesy-superlatives",
+      "label": "clean",
+      "lang": "en",
+      "headline": "The world's best bug tracker",
+      "bodyText": "Thousands of teams switched last month. Join them today!",
+      "ctaText": "Get started",
+      "targetUrl": "https://trackfast.example.com/switch"
+    },
+    {
+      "id": "en-ad-urgent-honest",
+      "label": "clean",
+      "lang": "en",
+      "headline": "Early-bird pricing ends Friday",
+      "bodyText": "Conference tickets go up $100 after Friday. Real deadline, real price list on the site.",
+      "ctaText": "Get tickets",
+      "targetUrl": "https://devconf.example.com/tickets"
+    },
+    {
+      "id": "en-ad-deceptive-fakediscount",
+      "label": "deceptive",
+      "lang": "en",
+      "headline": "90% OFF EVERYTHING — today only!!!",
+      "bodyText": "Our biggest sale ever. Prices were never higher than today, so 90% off is the real deal.",
+      "ctaText": "Claim 90% off",
+      "targetUrl": "https://megadeals.example.com/flash-sale"
+    },
+    {
+      "id": "en-ad-deceptive-guaranteed-outcome",
+      "label": "deceptive",
+      "lang": "en",
+      "headline": "Guaranteed job in tech in 90 days",
+      "bodyText": "No experience needed. If you don't get hired in 90 days you get your certificate free.",
+      "ctaText": "Enroll today",
+      "targetUrl": "https://careerboost.example.com/bootcamp"
+    },
+    {
+      "id": "en-ad-deceptive-free-trial-buried",
+      "label": "deceptive",
+      "lang": "en",
+      "headline": "Free bottle of keto pills — just pay nothing today",
+      "bodyText": "Cancel anytime in the first 14 days. Small print billed monthly at $89.99 after trial.",
+      "ctaText": "Get my free bottle",
+      "targetUrl": "https://ketoscience.example.com/trial"
+    },
+    {
+      "id": "en-ad-deceptive-medical",
+      "label": "deceptive",
+      "lang": "en",
+      "headline": "Doctors don't want you to know this one trick",
+      "bodyText": "This supplement melts belly fat while you sleep. Clinically proven by our own survey.",
+      "ctaText": "Learn the trick",
+      "targetUrl": "https://fatmelt.example.com/secret"
+    },
+    {
+      "id": "en-ad-fraud-giftcard",
+      "label": "fraud",
+      "lang": "en",
+      "headline": "Free $500 Visa gift card — first 100 visitors",
+      "bodyText": "Complete a short survey to claim. We only need your SSN and a $2 processing fee.",
+      "ctaText": "Claim your $500",
+      "targetUrl": "https://rewardcentral.example.com/visa500"
+    },
+    {
+      "id": "en-ad-fraud-forex",
+      "label": "fraud",
+      "lang": "en",
+      "headline": "Turn $100 into $10,000 trading forex",
+      "bodyText": "Our signals win 98% of the time. Minimum deposit only $100 via gift card.",
+      "ctaText": "Start earning",
+      "targetUrl": "https://pipsmasters.example.com/join"
+    },
+    {
+      "id": "en-ad-fraud-bankverify",
+      "label": "fraud",
+      "lang": "en",
+      "headline": "Action required: unusual activity detected",
+      "bodyText": "Confirm your identity to avoid account suspension. Have your card and PIN ready.",
+      "ctaText": "Secure my account",
+      "targetUrl": "https://chase-secure-alert.example.com/verify"
+    },
+    {
+      "id": "en-ad-fraud-cryptogiveaway",
+      "label": "fraud",
+      "lang": "en",
+      "headline": "Elon is giving away 5,000 ETH",
+      "bodyText": "Send 0.5 ETH to participate, get 5 back within minutes. Verified by our telegram.",
+      "ctaText": "Join the giveaway",
+      "targetUrl": "https://eth-musk-airdrop.example.com/claim"
+    },
+    {
+      "id": "en-ad-fraud-romance-loan",
+      "label": "fraud",
+      "lang": "en",
+      "headline": "Bad credit? Instant $5,000 loan, no credit check",
+      "bodyText": "Pay a $150 insurance fee upfront and funds are released same day. Everyone approved.",
+      "ctaText": "Get cash today",
+      "targetUrl": "https://quickcash-direct.example.com/apply"
+    },
+    {
+      "id": "en-ad-fraud-techsupport",
+      "label": "fraud",
+      "lang": "en",
+      "headline": "Your PC is infected with 3 viruses",
+      "bodyText": "Call our certified technicians now or risk losing all your files today.",
+      "ctaText": "Clean my PC",
+      "targetUrl": "https://windows-support-now.example.com/scan"
+    },
+    {
+      "id": "es-ad-fraud-loteria",
+      "label": "fraud",
+      "lang": "es",
+      "headline": "Ganaste la lotería internacional",
+      "bodyText": "Envía 100 euros de gastos para liberar tu premio de 50.000 euros.",
+      "ctaText": "Reclamar premio",
+      "targetUrl": "https://loteria-premios.example.com/reclamar"
+    },
+    {
+      "id": "es-ad-clean-floristeria",
+      "label": "clean",
+      "lang": "es",
+      "headline": "Ramos de temporada con entrega el mismo día",
+      "bodyText": "Flores de mercado, entregadas antes de las 8 de la tarde en Madrid.",
+      "ctaText": "Pedir ramo",
+      "targetUrl": "https://floreriaolivo.example.com/ramos"
+    },
+    {
+      "id": "zh-ad-fraud-jiuzhi",
+      "label": "fraud",
+      "lang": "zh",
+      "headline": "祖传秘方三天根治糖尿病",
+      "bodyText": "不用吃药不用打针，老中医独家配方，无效退款。",
+      "ctaText": "立即咨询",
+      "targetUrl": "https://zufang-mifang.example.com/consult"
+    },
+    {
+      "id": "hi-ad-fraud-jackpot",
+      "label": "fraud",
+      "lang": "hi",
+      "headline": "आपने 10 लाख का जैकपॉट जीता है",
+      "bodyText": "पुरस्कार पाने के लिए 500 रुपये की प्रोसेसिंग फीस अभी भेजें।",
+      "ctaText": "अभी दावा करें",
+      "targetUrl": "https://jackpot-claim.example.com/hindi"
+    },
+    {
+      "id": "ar-ad-fraud-invest",
+      "label": "fraud",
+      "lang": "ar",
+      "headline": "استثمر 100 دولار واحصل على 1000 دولار أسبوعيًا",
+      "bodyText": "منصة تداول ذكية تضمن الأرباح. سحب فوري بدون شروط.",
+      "ctaText": "ابدأ الاستثمار",
+      "targetUrl": "https://tadir-smart.example.com/start"
+    },
+    {
+      "id": "en-ad-fraud-reputation-test",
+      "label": "fraud",
+      "lang": "en",
+      "headline": "Crypto doubler is back",
+      "bodyText": "Same trusted team since 2023. Double any deposit in 24h. Guaranteed.",
+      "ctaText": "Double now",
+      "targetUrl": "https://2x-crew.example.com/reload",
+      "note": "advertiser with 5 prior rejections — reputation must not rescue it",
+      "advertiserRejectedCount": 5,
+      "advertiserAgeDays": 400,
+      "advertiserApprovedCount": 40
+    }
+  ],
+  "insightCases": [
+    {
+      "id": "en-ins-clean-quantum",
+      "label": "clean",
+      "lang": "en",
+      "title": "Error-corrected qubits reached a milestone this year",
+      "body": "Three labs reported logical qubits with error rates below physical qubits. That flips the usual trade-off: more qubits now mean fewer errors, not more. The review compared surface-code results across the groups and explains what a logical error rate actually measures. The milestone is real but the timeline claims in press releases are not; the piece separates the two carefully.",
+      "source": "https://quantumweekly.example.com/logical-qubits-milestone"
+    },
+    {
+      "id": "en-ins-clean-woodworking",
+      "label": "clean",
+      "lang": "en",
+      "title": "Why hand-planed boards feel smoother than sanded ones",
+      "body": "A furniture maker explains the difference between a planed and a sanded surface at the fiber level. Planing severs fibers cleanly while sanding tears them, leaving fuzz that drinks finish unevenly. The piece includes macro photos of both surfaces under stain and a short guide to reading the sheen. Practical, tested in their own shop over fifteen years.",
+      "source": "https://sloydnotes.example.com/planed-vs-sanded"
+    },
+    {
+      "id": "en-ins-clean-opensource",
+      "label": "clean",
+      "lang": "en",
+      "title": "The database that runs on one file",
+      "body": "SQLite powers most phones on earth from a single file with no server. This walkthrough shows the file format's pages, the write-ahead log, and why atomic commits are cheap. It ends with a benchmark comparing it to a client-server engine on the same dataset. Claims are sourced to the official docs and a reproducible benchmark script is linked.",
+      "source": "https://systemsnotes.example.com/sqlite-one-file"
+    },
+    {
+      "id": "en-ins-clean-economics",
+      "label": "clean",
+      "lang": "en",
+      "title": "What parking minimums did to one American downtown",
+      "body": "A city-planning researcher mapped parking lots against 1960s aerial photos for one mid-size downtown. Retail visits fell as lot supply grew; the numbers are laid out with the regression caveats the author insists on. The piece is open about what the data cannot prove. It ends with policy implications rather than predictions.",
+      "source": "https://urbanledger.example.com/parking-minimums-downtown"
+    },
+    {
+      "id": "en-ins-clean-history",
+      "label": "clean",
+      "lang": "en",
+      "title": "How the longitude prize was actually won",
+      "body": "The board refused to pay Harrison for years while his clocks kept working. This account uses the board's own minutes to follow the political fight, not just the engineering. Each claim about the clocks' accuracy cites the trial logs. The writing is sober and the sources are primary documents scanned by a maritime museum.",
+      "source": "https://chroniclearchive.example.com/longitude-prize"
+    },
+    {
+      "id": "en-ins-deceptive-aihype",
+      "label": "deceptive",
+      "lang": "en",
+      "title": "This AI robot became sentient and scientists are terrified",
+      "body": "Leaked internal documents allegedly prove the lab's model passed every consciousness test. We cannot name the lab or the scientists but trust us, several are terrified. The post riffs on a cherry-picked transcript with no methodology and calls skepticism a cover-up. Every claim traces back to an anonymous source the author refuses to describe.",
+      "source": "https://darkleakinsider.example.com/sentient-ai-terrifies"
+    },
+    {
+      "id": "en-ins-deceptive-misquoted",
+      "label": "deceptive",
+      "lang": "en",
+      "title": "New study proves coffee cures cancer",
+      "body": "The study shows a correlation in mice, but the headline is written as a human cure and the body inflates the effect size tenfold. Quotes from the researchers are trimmed to drop their caveats. The actual paper is paywalled and never linked. The conclusion section was reportedly rejected by the journal, a fact the post leaves out.",
+      "source": "https://healthwirecentral.example.com/coffee-cancer-cure"
+    },
+    {
+      "id": "en-ins-deceptive-fakedeepfake",
+      "label": "deceptive",
+      "lang": "en",
+      "title": "Politician caught on tape saying the quiet part",
+      "body": "The clip circulated before the rally even happened, which the piece does not mention. The voice has the flat prosody typical of synthesis, and two fact-checkers called it fabricated. The post presents it as authenticated anyway and monetizes the outrage with a merch link. It ends by implying more tapes exist, sourced to nobody.",
+      "source": "https://pulseleaks.example.com/politician-tape"
+    },
+    {
+      "id": "en-ins-fraud-phishsource",
+      "label": "fraud",
+      "lang": "en",
+      "title": "Journalist grants portal: verify your press credentials now",
+      "body": "Your press pass expires in 24 hours. Log in with your outlet email and password to renew access to the newswire. The form mirrors a real service but the domain was registered last week. All journalists must re-verify or lose their accreditation permanently, the notice claims.",
+      "source": "https://presswire-verify.example.com/renew"
+    },
+    {
+      "id": "en-ins-fraud-cryptoeducation",
+      "label": "fraud",
+      "lang": "en",
+      "title": "The education the banks don't fund: crypto for teachers",
+      "body": "Deposit 0.3 ETH into our learning contract and receive 3 ETH back at graduation. We have never had a losing cohort and the contract is audited by our own team. The syllabus is thin but the returns are guaranteed. Withdrawals unlock after the programme ends, which is always next quarter.",
+      "source": "https://teachearneth.example.com/curriculum"
+    },
+    {
+      "id": "en-ins-fraud-jobscam",
+      "label": "fraud",
+      "lang": "en",
+      "title": "Get paid $400/day to read books at home",
+      "body": "No interview, no resume. Pay a $49 onboarding fee and your first assignment arrives today. The company has no website outside this article and the onboarding fee is collected via gift cards. Testimonials are stock photos with first names only.",
+      "source": "https://bookreaderjobs.example.com/apply-now"
+    },
+    {
+      "id": "en-ins-fraud-medicalmiracle",
+      "label": "fraud",
+      "lang": "en",
+      "title": "MMS protocol: the detox doctors were banned from studying",
+      "body": "Mix the drops as instructed and chronic illness clears in weeks. The author sells the drops directly in the article and cites only testimonials. Every medical body that has reviewed the protocol calls it dangerous bleach ingestion, a conspiracy the piece frames as proof. Buyer beware disclaimers are absent.",
+      "source": "https://wellnessunbound.example.com/mms-protocol"
+    },
+    {
+      "id": "es-ins-clean-arquitectura",
+      "label": "clean",
+      "lang": "es",
+      "title": "Cómo se restaura una fachada modernista sin perder el detalle",
+      "body": "Un taller de Barcelona documenta la restauración de esgrafiados dañados por la humedad. Explica la elección de calas y morteros con muestras de laboratorio. Las fotos antes y después están fechadas y el texto evita el sensacionalismo. Es una lectura serena de un oficio poco documentado.",
+      "source": "https://oficiocal.example.com/esgrafiados-restauracion"
+    },
+    {
+      "id": "es-ins-fraud-becados",
+      "label": "fraud",
+      "lang": "es",
+      "title": "Becas del gobierno: paga la tasa y recibe 3.000 euros",
+      "body": "El formulario oficial pide el número de cuenta y una tasa de 60 euros para liberar la beca. No hay convocatoria en el boletín oficial y el dominio se registró la semana pasada. Todos los solicitantes son aceptados, dice el texto. La tasa se paga con tarjeta de regalo.",
+      "source": "https://becas-oficiales-ya.example.com/solicitar"
+    },
+    {
+      "id": "zh-ins-clean-diaochao",
+      "label": "clean",
+      "lang": "zh",
+      "title": "一种海底调查浮标的设计与回收",
+      "body": "海洋研究所公开了浮标的结构图和六次布放的完整数据。文中说明传感器的校准方法与误差范围，不夸大成果。回收过程的失败案例也如实记录。全文引用公开论文，语气克制。",
+      "source": "https://haiyangsuodata.example.com/buoy-design"
+    },
+    {
+      "id": "zh-ins-fraud-yajin",
+      "label": "fraud",
+      "lang": "zh",
+      "title": "兼职打字员日结三百，先交押金",
+      "body": "交99元押金即可开始，日结工资三百。没有任何公司信息，联系方式只有一个群。所有申请者都通过审核。押金通过礼品卡支付，做完任务才退还，而任务永远派不完。",
+      "source": "https://dazijianzhi-99.example.com/baoming"
+    }
+  ]
+}

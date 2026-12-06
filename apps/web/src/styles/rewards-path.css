@@ -1,0 +1,140 @@
+/* rewards-path: the reward road that fills in green as lifetime earnings grow.
+   The fill itself is drawn in RewardsPage.tsx with var(--emerald); these rules
+   place the "$0 start" pin, the "you are here" marker and the node labels. */
+
+/* The road is drawn through y = top + 38 for every stop. Nodes shrink at the
+   breakpoints, so centre them in a fixed 76px box and the road keeps passing
+   through their middle at every width. */
+.journey-stop {
+  height: 76px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+}
+
+/* $0: where every member starts. Its label sits right; the marker's tag at
+   the start of the road sits left (the first stop's label is on the right). */
+.journey-start {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.journey-start i {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--road-edge);
+  box-shadow: 0 0 0 4px var(--road);
+}
+.journey-start span {
+  position: absolute;
+  left: 14px;
+  top: -8px;
+  font-size: 11px;
+  color: #777782;
+  white-space: nowrap;
+}
+
+/* You are here: a dot on the road and, beside it, the amount over a quiet
+   caption, set like the gift labels so it reads as part of the map. */
+.journey-you {
+  position: absolute;
+  width: 0;
+  height: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.journey-you i {
+  position: absolute;
+  left: -7px;
+  top: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--emerald);
+  box-shadow:
+    0 0 0 3px var(--road),
+    0 0 0 4px #10b98159;
+}
+.journey-you span {
+  position: absolute;
+  top: -21px;
+  display: grid;
+  gap: 1px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  /* Page-coloured backing: the road can pass behind the tag. */
+  background: #09090be6;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #8a8a95;
+  white-space: nowrap;
+}
+.journey-you span b {
+  font-size: 14px;
+  font-weight: 500;
+  color: #ececf0;
+  font-variant-numeric: tabular-nums;
+}
+.journey-you.tag-right span {
+  left: 12px;
+}
+.journey-you.tag-left span {
+  right: 12px;
+  text-align: right;
+}
+
+.journey-node-label .node-goal {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  color: #8a8a95;
+}
+.node-state.node-to-go {
+  color: var(--emerald);
+  font-weight: 500;
+}
+
+
+@media (max-width: 650px) {
+  .journey-start span {
+    font-size: 10px;
+  }
+  /* Narrow roads leave no room beside the dot: hang the tag under it. */
+  .journey-you.tag-left span,
+  .journey-you.tag-right span {
+    top: 13px;
+    left: 0;
+    right: auto;
+    transform: translateX(-50%);
+    text-align: center;
+  }
+  /* A right-anchored label is absolutely placed in a 76px stop, so its
+     shrink-to-fit width collapses to min-content; size it to its text. */
+  .journey-node-label {
+    width: max-content;
+  }
+  .journey-node-label .node-goal {
+    font-size: 9.5px;
+    white-space: nowrap;
+  }
+}
+
+/* The product photo uses mix-blend-mode: screen. On desktop the sticky
+   showcase isolates it, so it shows as shot; below the breakpoint the showcase
+   is static and the photo screened against the light page washed out to
+   white. Isolate it at every width so both themes match desktop. */
+.showcase-photo {
+  isolation: isolate;
+}
+/* The drawer photo would screen against the sheet itself: on the light sheet
+   that turned the dark product shot white, and on the dark sheet it sinks the
+   black tee and hoodie (transparent cutouts now) into the background. Show it
+   as shot in both themes, like the isolated showcase. */
+.reward-product-image {
+  mix-blend-mode: normal;
+}

@@ -57,12 +57,12 @@ API, web, extension) plus the money and privacy invariants. With the API
 running:
 
 ```bash
-pnpm smoke   # 30 checks: auth, moderation, 55% payout, referrals, reviewer
+pnpm smoke   # API checks: auth, moderation, 55% payout, referrals, reviewer
 ```
 
 It registers throwaway accounts, so point it at a dev database only. The
-script loads `apps/api/.env`, so a configured `ADMIN_API_KEY` exercises the
-reviewer queue and its campaign, task, and payout decisions too. An
+script loads `apps/api/.env`, so a configured `ADMIN_API_KEY` (the first one,
+when the list has several) exercises the reviewer queue and its campaign, task, and payout decisions too. An
 environment limit — such as the register rate limit after several runs in ten
 minutes — is reported as `SKIP`, not as a pass.
 
@@ -114,10 +114,13 @@ and terms.
 ## Growth & experimentation
 
 **Referrals.** Every user gets a referral link (`/referrals`). A $0.50 bonus
-vests for the referrer only when the referred user earns **$1.00 in verified
-ad views** — an account that signs up and never genuinely uses the product
-pays nothing, which makes bonus-farming unprofitable. Self-referrals are
-blocked by salted-IP-hash overlap and device-fingerprint match.
+vests for the referrer only when the referred user earns **$1.00 in qualifying
+verified advertising earnings** — ledger `ad_revenue_share` credits only, so
+welcome/promo credits and withdrawals cannot qualify it, and the platform's
+share of that spend must cover the reward. An account that signs up and never
+genuinely uses the product pays nothing, which makes bonus-farming
+unprofitable. Self-referrals are blocked by salted-IP-hash overlap and
+device-fingerprint match.
 
 **A/B creative testing.** Campaigners can add up to 2 extra variants (A/B/C)
 per campaign from the advertiser portal. Each variant is moderated by Laya
@@ -215,16 +218,25 @@ the model — and if Laya is slow or unreachable, the service fails safe to
 **"needs_review"**, never to auto-approve. A Laya outage can never push bad
 content live.
 
-Manual review lives at `/admin` in the web app. Set `ADMIN_API_KEY` on the API
+Manual review lives in the web app's admin console, at the root of its own
+host: `admin.meantime.tech` in production (see `infra/Caddyfile`) and
+`admin.localhost:3000` on the dev server. Set `ADMIN_API_KEY` on the API
 and enter it in the page; the queue covers campaigns, A/B variants, task proofs,
-and `auditing`/`frozen` payouts. Reviewer decisions are recorded in
-`fraud_logs`. Auth, ad, telemetry, task, payout, and reviewer endpoints are
+and `auditing`/`frozen` payouts. Both `ADMIN_API_KEY` and `REVIEW_API_KEY` take
+comma-separated keys, one per person. Reviewer keys moderate content only;
+funds, payouts, merch, milestones and the ledger need an admin key. Every key
+also needs its own authenticator app: the console signs in with key + 6-digit
+code and holds an 8-hour session, never the key. Members and advertisers can
+turn on the same two-step sign-in in their settings. Reviewer
+decisions are recorded in `fraud_logs` with the role and a fingerprint of the
+key that made them. Auth, ad, telemetry, task, payout, and reviewer endpoints are
 rate-limited, and refresh sessions rotate on every use.
 
 ## Geo targeting & analytics
 
 The server resolves each request's IP to a coarse geo cluster (e.g.
-`NA-EAST`, `EU-WEST`) in memory and discards the IP — impressions and click
+`NA-EAST`, `EU-WEST`) in memory, against the offline DB-IP Lite databases
+(`pnpm geoip:update`; no lookup service ever sees an IP), and discards the IP — impressions and click
 events store only the cluster label. Advertisers target campaigns by cluster
 and see a per-cluster breakdown (unique users, views, verified views,
 intentional hovers, clicks, average retention). **The raw IP is never persisted
@@ -235,3 +247,25 @@ component reads, stores, or transmits prompt text.
 Hover is tracked only when intentional: a contiguous hover must last at least
 500ms before it accrues time, so the advertiser metric reflects real attention
 rather than pass-throughs on the way to a control.
+
+## Growth surfaces (v0.2)
+
+- **Rotation** — a long wait can replace a settled ad (never stack), capped at
+  three rotations and 180 seconds; each rotation is its own lease and impression.
+- **Daily Insights** — short educational reads when no ad is available, with
+  topic preferences, discovery controls, and history. Insights are never billed
+  and never create impressions or earnings.
+- **Interests** — declared by the user or inferred only from insight activity
+  (30-day decay); advertisers target categories, never individuals.
+- **Referrals** — bonuses vest only from the referred user's verified advertising
+  revenue, with a platform-margin funding floor and a persisted lifecycle.
+- **Milestones** — verified-view rewards with a claim/review flow; physical
+  rewards ship paused until fulfillment is verified.
+- **Advertiser intelligence** — reach estimates that say "insufficient data"
+  below a real sample, hourly delivery, creative recommendations, and an A/B
+  comparison that waits for significance.
+- **Education** — `/resources` documents inventory, verification, targeting,
+  creative rules, and the advertiser insight-contribution policy.
+
+New routes: `/insights`, `/rewards`, `/resources`; advertiser insight submission
+and intelligence panels live in `/advertiser`; review queues live in `/admin`.

@@ -1,7 +1,7 @@
 // Clean implementation of ad cache with rotate-without-replacement strategy
 
 import type { PrefetchedAd } from "@meantime/shared";
-import { EXTENSION_CACHE } from "@meantime/shared";
+import { EXTENSION_CACHE, requiredViewSec } from "@meantime/shared";
 import {
   storageGet,
   storageSet,
@@ -77,7 +77,7 @@ export function filterEligible(
     if (seenLeases.has(ad.leaseId)) return false;
     seenLeases.add(ad.leaseId);
     if (!supportsPlatform(ad, platform)) return false;
-    if (maxDurationSec !== undefined && (ad.durationSec ?? 5) > maxDurationSec) return false;
+    if (maxDurationSec !== undefined && requiredViewSec(ad.durationSec) > maxDurationSec) return false;
     const rec = history[ad.campaignId];
     if (!rec) return true;
     const viewsToday = rec.days.filter((d) => d === today).length;
@@ -126,11 +126,13 @@ export function takeAd(
     history[chosen.campaignId] = rec;
     await storageSet(STORAGE_KEYS.IMPRESSION_HISTORY, history);
 
-    await storageSet(STORAGE_KEYS.AD_SERVE_HISTORY, {
-      ...serveHistory,
-      [chosen.leaseId]: { servedAt: now },
-    });
-    await pruneAdServeHistory(now);
+    // Prune inline: this already runs inside serial(), and calling
+    // pruneAdServeHistory() here would queue behind itself and never settle,
+    // stalling every later cache operation in the service worker.
+    await storageSet(
+      STORAGE_KEYS.AD_SERVE_HISTORY,
+      prunedServeHistory({ ...serveHistory, [chosen.leaseId]: { servedAt: now } }, now),
+    );
     return chosen;
   });
 }
@@ -157,6 +159,19 @@ export function mergeCachedAds(incoming: PrefetchedAd[]): Promise<void> {
     const unique = incoming.filter((a) => !existingIds.has(a.leaseId));
     if (unique.length === 0) return;
     await setCachedAds([...pool, ...unique]);
+  });
+}
+
+/** Evict stale or revoked leases from the cache. */
+export function evictLeases(leaseIds: string[]): Promise<void> {
+  const set = new Set(leaseIds);
+  if (set.size === 0) return Promise.resolve();
+  return serial(async () => {
+    const pool = await getCachedAds();
+    const remaining = pool.filter((a) => !set.has(a.leaseId));
+    if (remaining.length !== pool.length) {
+      await setCachedAds(remaining);
+    }
   });
 }
 
@@ -189,17 +204,29 @@ export function recordAdServe(
   });
 }
 
-/** Remove entries older than the TTL (30 minutes) for cleanup. */
+const SERVE_HISTORY_TTL_MS = 30 * 60 * 1000;
+
+function prunedServeHistory(
+  stored: Record<string, { servedAt: number }>,
+  now: number,
+): Record<string, { servedAt: number }> {
+  const cutoff = now - SERVE_HISTORY_TTL_MS;
+  const filtered: Record<string, { servedAt: number }> = {};
+  for (const [leaseId, val] of Object.entries(stored)) {
+    if (val.servedAt >= cutoff) filtered[leaseId] = val;
+  }
+  return filtered;
+}
+
+/**
+ * Remove entries older than the TTL (30 minutes) for cleanup. Never call this
+ * from inside another serial() step: it would wait on itself.
+ */
 export function pruneAdServeHistory(now = Date.now()): Promise<void> {
-  const cutoff = now - 30 * 60 * 1000; // 30 min
   return serial(async () => {
     const key = STORAGE_KEYS.AD_SERVE_HISTORY;
     const stored = await storageGet<Record<string, { servedAt: number }>>(key, {});
-    const filtered: Record<string, { servedAt: number }> = {};
-    for (const [leaseId, val] of Object.entries(stored)) {
-      if (val.servedAt >= cutoff) filtered[leaseId] = val;
-    }
-    await storageSet(key, filtered);
+    await storageSet(key, prunedServeHistory(stored, now));
   });
 }
 

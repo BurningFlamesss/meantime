@@ -1,0 +1,90 @@
+# Production reverse proxy for meantime.tech (Caddy 2).
+#
+#   meantime.tech        -> web app      (pnpm --filter @meantime/web start, :3000)
+#   api.meantime.tech    -> API          (pnpm --filter @meantime/api start, :3001)
+#   docs.meantime.tech   -> docs site    (static files from apps/docs/dist)
+#   admin.meantime.tech  -> admin console (the same web app; its root is the console)
+#
+# Caddy provisions TLS for each name automatically once DNS points at this
+# host. Run the API with TRUST_PROXY=1 so req.ip is the visitor, not Caddy.
+# Caddy replaces any client-sent X-Forwarded-For with the real peer address,
+# so one trusted hop cannot be spoofed.
+#
+# Paths assume the repository is checked out at /srv/meantime; adjust
+# MEANTIME_ROOT or edit the `root` line if it lives elsewhere.
+
+# Headers for every host. Nothing on these origins is meant to be framed, and
+# every name is HTTPS-only. HSTS leaves out `preload`: the preload list is
+# hard to leave, so opt in deliberately once the domain is settled.
+(hardened) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		Content-Security-Policy "frame-ancestors 'none'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		-Server
+	}
+}
+
+# Vite names build output <name>-<hash>.<ext>, so it can be cached for good.
+# /assets/ also holds unhashed files from apps/web/public, hence the pattern.
+(web_cache) {
+	@hashed path_regexp ^/assets/.+-[A-Za-z0-9_-]{8}\.(js|css|woff2?)$
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+}
+
+www.meantime.tech {
+	import hardened
+	redir https://meantime.tech{uri} permanent
+}
+
+meantime.tech {
+	import hardened
+	import web_cache
+	encode zstd gzip
+	# The console lives on its own origin, so its operator key never shares
+	# storage with member sessions on the main site.
+	redir /admin https://admin.meantime.tech/?{query}
+	redir /admin/* https://admin.meantime.tech/?{query}
+	reverse_proxy 127.0.0.1:3000
+}
+
+admin.meantime.tech {
+	import hardened
+	import web_cache
+	encode zstd gzip
+	# The console is this host's root (apps/web/src/router.tsx maps / to the
+	# /admin route), so /admin itself is only an old link.
+	redir /admin /?{query}
+	redir /admin/* /?{query}
+	# Only the console and the files it loads are served here; every other
+	# page belongs to the main site.
+	@site not path / /admin /admin/* /assets/* /brand/* /rewards/*.webp
+	redir @site https://meantime.tech{uri}
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy 127.0.0.1:3000
+}
+
+api.meantime.tech {
+	import hardened
+	# The API compresses its own responses.
+	reverse_proxy 127.0.0.1:3001
+}
+
+docs.meantime.tech {
+	import hardened
+	root * {$MEANTIME_ROOT:/srv/meantime}/apps/docs/dist
+	encode zstd gzip
+	try_files {path} {path}/index.html {path}.html
+	file_server
+	handle_errors {
+		@notfound expression {err.status_code} == 404
+		rewrite @notfound /404.html
+		file_server
+	}
+
+	@hashed path /_astro/*
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+}

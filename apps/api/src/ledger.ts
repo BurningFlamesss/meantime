@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import type { Db } from "@meantime/shared/db";
 import { ledgerEntries } from "@meantime/shared/db";
 
@@ -16,6 +16,12 @@ export const ACCOUNTS = {
   platformRevenue: "platform:revenue",
   platformPromoLiability: "platform:promo_liability",
   platformFloat: "platform:float",
+  /**
+   * Money received from advertisers outside the system (bank transfer, wire).
+   * It runs negative by the total deposited: each approved top-up moves value
+   * from here into `advertiser:{id}`, keeping the ledger zero-sum.
+   */
+  platformCash: "platform:cash",
 } as const;
 
 export type LedgerTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -86,4 +92,21 @@ export async function balanceOf(db: Db | LedgerTx, account: string): Promise<big
     .from(ledgerEntries)
     .where(sql`${ledgerEntries.account} = ${account}`);
   return BigInt(rows[0]?.sum ?? "0");
+}
+
+/** Balances for many accounts in one grouped query; absent accounts are 0. */
+export async function balancesOf(db: Db | LedgerTx, accounts: string[]): Promise<Map<string, bigint>> {
+  const out = new Map<string, bigint>();
+  const unique = [...new Set(accounts)];
+  if (unique.length === 0) return out;
+  const rows = await db
+    .select({
+      account: ledgerEntries.account,
+      sum: sql<string>`coalesce(sum(${ledgerEntries.amountMicro}), 0)`,
+    })
+    .from(ledgerEntries)
+    .where(inArray(ledgerEntries.account, unique))
+    .groupBy(ledgerEntries.account);
+  for (const row of rows) out.set(row.account, BigInt(row.sum));
+  return out;
 }

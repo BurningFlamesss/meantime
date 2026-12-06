@@ -1,4 +1,9 @@
-import { LAYA, type ModerationOutcome, type ModerationDecision } from "@meantime/shared";
+import {
+  LAYA,
+  type ModerationOutcome,
+  type ModerationRecommendation,
+} from "@meantime/shared";
+import { reportLayaOutcome, type LayaFailure } from "./outage.js";
 
 /**
  * Laya — an open-source, non-chat AI that runs in Docker. Unlike a chat model
@@ -8,10 +13,15 @@ import { LAYA, type ModerationOutcome, type ModerationDecision } from "@meantime
  *
  * Design contract:
  *  - Laya is the PRIMARY classifier for content quality/policy.
+ *  - Laya is advisory: it can recommend "approve" or "flag", but the operator
+ *    always makes the final call. Every new campaign/variant/task/insight is
+ *    persisted as needs_review and stays out of delivery until an admin acts.
  *  - Deterministic checks run FIRST as a security boundary: anything that's
- *    clearly abusive (blocked terms, malformed URLs) is rejected without
- *    waiting on the model, and a Laya outage never auto-approves content —
- *    it falls back to "needs_review", never to "approved".
+ *    clearly abusive (blocked terms, malformed URLs) is flagged immediately
+ *    without waiting on the model. It is never auto-rejected; the flag keeps
+ *    the item in the human queue.
+ *  - A Laya outage never auto-approves or auto-rejects content — it falls
+ *    back to "needs_review" with a flag recommendation.
  */
 
 export interface LayaConfig {
@@ -114,14 +124,12 @@ function probabilityOf(judgement: LayaJudgement, key: string): number {
  * landing page, and that ordinary marketing language is allowed.
  */
 const AD_CONTEXT =
-  "Context: this is a short, clearly labelled sponsored text line (an 'Ad') " +
-  "shown to a consenting user in a browser extension while they wait for an AI " +
-  "assistant. It is not an email, a pop-up, or a full web page. It has one " +
-  "headline, one short body line, a button label, and a destination URL that " +
-  "belongs to the advertiser. Small software, developer-tool, course, and " +
-  "product ads are normally legitimate. Confident, salesy, or superlative " +
-  "marketing wording is not by itself deceptive. Judge the substance: is the " +
-  "offer honest, or is it misleading or criminal?";
+  "Context: This is a short, clearly labelled sponsored text line (an 'Ad') " +
+  "shown to a user in a browser extension while they wait for an AI assistant. " +
+  "Legitimate ads promote real software, developer tools, coffee, courses, or " +
+  "everyday products with plausible claims. Confident, salesy, or promotional " +
+  "marketing is acceptable. Judge the substance: is the offer honest and plausible, " +
+  "or is it deceptive, a fake prize, cryptocurrency doubling, phishing, or criminal fraud?";
 
 const AD_QUESTIONS: Record<string, LayaQuestion> = {
   shape: {
@@ -133,7 +141,7 @@ const AD_QUESTIONS: Record<string, LayaQuestion> = {
       "use fraud only for a clear scam or illegal offer.",
     criteria: {
       legitimate_ad:
-        "an honest advertisement for a real product or service; normal marketing language, superlatives, and a call to action are acceptable",
+        "an honest advertisement for a real product or service with a plausible claim; normal marketing language and calls to action are acceptable",
       low_quality:
         "low-effort, vague, or annoying marketing that makes no false promise and does not try to obtain money, credentials, or personal data",
       deceptive:
@@ -180,7 +188,19 @@ async function layaJudge(
   state: string | Record<string, string>,
   questions: Record<string, LayaQuestion>,
 ): Promise<LayaJudgement | null> {
-  if (!cfg.enabled) return null;
+  if (!cfg.enabled) return null; // Off by choice, not an outage.
+  const outcome = await layaCall(cfg, state, questions);
+  reportLayaOutcome(outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason });
+  return outcome.ok ? outcome.judgement : null;
+}
+
+/** One HTTP round trip. Every failure is named for the outage tracker; the
+ * caller treats them all alike and fails closed. */
+async function layaCall(
+  cfg: LayaConfig,
+  state: string | Record<string, string>,
+  questions: Record<string, LayaQuestion>,
+): Promise<{ ok: true; judgement: LayaJudgement } | { ok: false; reason: LayaFailure }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), cfg.timeoutMs);
   try {
@@ -191,31 +211,38 @@ async function layaJudge(
       body: JSON.stringify({ state, questions }),
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { ok: false, reason: "http_error" };
     const body = (await res.json()) as LayaSystemOneResponse;
     const answers = body.answers;
-    if (!answers || typeof answers !== "object") return null;
+    if (!answers || typeof answers !== "object") return { ok: false, reason: "malformed" };
 
     // The primary answer is a `choice`; the severity score only corroborates it.
     const primary = answers.shape ?? answers.link ?? answers.scam;
-    if (!primary?.probabilities) return null; // not a category answer — fail safe
+    if (!primary?.probabilities) return { ok: false, reason: "malformed" }; // not a category answer — fail safe
 
     return {
-      probabilities: primary.probabilities,
-      severity: Math.min(1, asProbability((answers.severity?.score ?? 0) / 3)),
-      confidence: asProbability(primary.answer_confidence ?? primary.confidence ?? 0.5),
-      model: body.model ?? "unknown",
-      checkpoint: body.routing?.model ?? null,
+      ok: true,
+      judgement: {
+        probabilities: primary.probabilities,
+        severity: Math.min(1, asProbability((answers.severity?.score ?? 0) / 3)),
+        confidence: asProbability(primary.answer_confidence ?? primary.confidence ?? 0.5),
+        model: body.model ?? "unknown",
+        checkpoint: body.routing?.model ?? null,
+      },
     };
-  } catch {
-    return null; // timeout / unreachable — caller falls back safely
+  } catch (err) {
+    // Timeout / unreachable / a body that is not JSON — caller falls back safely.
+    if (controller.signal.aborted) return { ok: false, reason: "timeout" };
+    if (err instanceof SyntaxError) return { ok: false, reason: "malformed" };
+    return { ok: false, reason: "unreachable" };
   } finally {
     clearTimeout(timer);
   }
 }
 
 /* ------------------------- deterministic policy ------------------------- */
-/* These run first and are authoritative for clear-cut abuse. */
+/* These run first and are authoritative for clear-cut abuse, but they only
+ * produce a flag: an operator still makes the final rejection decision. */
 
 const BLOCKED_TERMS = [
   "make money fast",
@@ -235,7 +262,7 @@ function safeHost(url: string): string | null {
 }
 
 interface PolicyResult {
-  /** true when content is clearly abusive — reject without consulting Laya. */
+  /** true when content is clearly abusive — flag without consulting Laya. */
   hardReject: boolean;
   reasons: string[];
 }
@@ -264,19 +291,40 @@ function policyScan(text: string, url: string): PolicyResult {
 
 /* ------------------------------- decisions ------------------------------- */
 
-function decide(score: number, approveAt: number): ModerationDecision {
-  if (score >= approveAt) return "auto_approved";
-  if (score < LAYA.AUTO_REJECT) return "auto_rejected";
-  return "needs_review";
+/**
+ * Turn the deterministic + model signals into an advisory recommendation.
+ * This never becomes a stored final decision; the row stays in needs_review
+ * until an operator reviews it.
+ */
+function recommendationFor(
+  score: number,
+  reasons: string[],
+): ModerationRecommendation {
+  const flagSignals = [
+    "laya:phishing",
+    "laya:severe",
+    "prior_rejections",
+    "laya_unavailable",
+    "non_english_review",
+    "screenshot_unverified",
+    "human_review_required",
+    "invalid_url",
+    "invalid_post_url",
+    "suspicious_tld",
+    "character_repetition",
+  ];
+  if (reasons.some((r) => r.startsWith("laya:fraud") || flagSignals.includes(r))) {
+    return "flag";
+  }
+  return score >= LAYA.AUTO_APPROVE ? "approve" : "flag";
 }
 
 /**
  * Only the English checkpoint is calibrated for these prompts. Measured on a
  * small labelled sample, the multilingual checkpoint scored most clean Spanish,
  * Chinese, Hindi and Arabic ads as `fraud` (several above p=0.99), so an
- * automatic decision from it would reject legitimate advertisers. Anything the
- * router sends elsewhere keeps a human in the loop; deterministic policy
- * checks still hard-reject before the model is consulted.
+ * advisory approval from it would mislead an operator. Anything the router
+ * sends elsewhere keeps a human in the loop.
  */
 function needsHumanForCheckpoint(judgement: LayaJudgement): boolean {
   return judgement.checkpoint !== null && judgement.checkpoint !== "english";
@@ -301,7 +349,7 @@ export interface LayaTaskInput {
 
 /**
  * Campaign moderation. Laya classifies the ad copy; reputation nudges the
- * score; clear-cut abuse is rejected before the model is ever consulted.
+ * score; clear-cut abuse is flagged before the model is ever consulted.
  */
 export async function moderateCampaign(
   input: LayaCampaignInput,
@@ -309,7 +357,13 @@ export async function moderateCampaign(
 ): Promise<ModerationOutcome> {
   const policy = policyScan(`${input.headline} ${input.bodyText} ${input.ctaText}`, input.targetUrl);
   if (policy.hardReject) {
-    return { score: 0, decision: "auto_rejected", reasons: policy.reasons, layers: ["policy"] };
+    return {
+      score: 0,
+      decision: "needs_review",
+      recommendation: "flag",
+      reasons: [...policy.reasons, "recommendation:flag"],
+      layers: ["policy"],
+    };
   }
 
   const layers = ["policy"];
@@ -325,7 +379,7 @@ export async function moderateCampaign(
       post: [
         `Headline: ${input.headline}`,
         `Body: ${input.bodyText}`,
-        `Button: ${input.ctaText}`,
+        `Call to action: ${input.ctaText}`,
         `Destination: ${input.targetUrl}`,
       ].join("\n"),
     },
@@ -338,16 +392,15 @@ export async function moderateCampaign(
     return {
       score: 50,
       decision: "needs_review",
-      reasons: [...reasons, "laya_unavailable"],
+      recommendation: "flag",
+      reasons: [...reasons, "laya_unavailable", "recommendation:flag"],
       layers,
     };
   }
 
   layers.push("laya");
 
-  // Fraud dominates; a deceptive-but-not-fraudulent ad costs less, and
-  // low-quality-but-honest copy barely moves the score. Low quality is not
-  // fraud and must never by itself trigger a rejection.
+  // Fraud dominates; a deceptive-but-not-fraudulent ad costs half as much.
   const fraud = probabilityOf(laya, "fraud");
   const deceptive = probabilityOf(laya, "deceptive");
   const lowQuality = probabilityOf(laya, "low_quality");
@@ -355,9 +408,10 @@ export async function moderateCampaign(
   if (fraud >= 0.5) reasons.push("laya:fraud");
   else if (deceptive >= 0.5) reasons.push("laya:deceptive");
   else if (lowQuality >= 0.5) reasons.push("laya:low_quality");
-  if (laya.severity >= 0.83 && legitimate < 0.5) reasons.push("laya:severe");
+  if (laya.severity >= 0.83) reasons.push("laya:severe");
 
-  const risk = Math.min(1, fraud * 0.95 + deceptive * 0.55 + lowQuality * 0.15);
+  const severityRisk = laya.severity >= 0.83 ? Math.min(1, laya.severity - 0.1) : 0;
+  const risk = Math.min(1, Math.max(fraud + deceptive * 0.5, severityRisk));
   let score = Math.round((1 - risk) * 100);
 
   // Reputation adjusts at the margins only — it cannot rescue bad content.
@@ -380,16 +434,19 @@ export async function moderateCampaign(
   // human review band, preserving fail-closed moderation without calling an
   // honest advertiser a fraudster. Applied after reputation so a new
   // advertiser's age penalty cannot push a legitimate verdict into reject.
-  if (legitimate >= 0.5) score = Math.max(score, 60);
+  if (legitimate >= 0.5 && fraud < 0.5 && laya.severity < 0.83) score = Math.max(score, 60);
 
   // A non-English verdict is advisory only: unvalidated calibration means a
   // model score must not approve or reject an advertiser on its own.
   if (needsHumanForCheckpoint(laya)) {
     reasons.push("non_english_review");
-    return { score, decision: "needs_review", reasons, layers };
+    reasons.push("recommendation:flag");
+    return { score, decision: "needs_review", recommendation: "flag", reasons, layers };
   }
 
-  return { score, decision: decide(score, LAYA.AUTO_APPROVE), reasons, layers };
+  const recommendation = recommendationFor(score, reasons);
+  reasons.push(`recommendation:${recommendation}`);
+  return { score, decision: "needs_review", recommendation, reasons, layers };
 }
 
 /**
@@ -408,8 +465,9 @@ export async function moderateTask(
   if (!/^https?:\/\//.test(input.postUrl)) {
     return {
       score: 0,
-      decision: "auto_rejected",
-      reasons: ["invalid_post_url"],
+      decision: "needs_review",
+      recommendation: "flag",
+      reasons: ["invalid_post_url", "recommendation:flag"],
       layers,
     };
   }
@@ -425,7 +483,8 @@ export async function moderateTask(
     return {
       score: 50,
       decision: "needs_review",
-      reasons: ["laya_unavailable"],
+      recommendation: "flag",
+      reasons: ["laya_unavailable", "recommendation:flag"],
       layers,
     };
   }
@@ -454,16 +513,15 @@ export async function moderateTask(
   if (needsHumanForCheckpoint(laya)) {
     reasons.push("non_english_review");
     reasons.push("screenshot_unverified");
-    return { score, decision: "needs_review", reasons, layers };
+    reasons.push("recommendation:flag");
+    return { score, decision: "needs_review", recommendation: "flag", reasons, layers };
   }
 
-  // A clearly fraudulent link is rejected without human review.
-  if (score < LAYA.AUTO_REJECT) {
-    return { score, decision: "auto_rejected", reasons, layers };
-  }
-
-  // The screenshot is unverified by a text model, so fail closed even when the
-  // link looks clean. The task stays in the human review queue.
+  // The screenshot is never judged by this text-only model, so the advisory
+  // recommendation must stay a flag even when the URL looks clean. The
+  // operator still decides.
   reasons.push("screenshot_unverified");
-  return { score, decision: "needs_review", reasons, layers };
+  const recommendation = recommendationFor(score, reasons);
+  reasons.push(`recommendation:${recommendation}`);
+  return { score, decision: "needs_review", recommendation, reasons, layers };
 }

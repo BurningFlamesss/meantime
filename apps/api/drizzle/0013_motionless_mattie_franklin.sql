@@ -1,0 +1,2 @@
+ALTER TABLE "reward_milestones" ALTER COLUMN "required_verified_views" SET DEFAULT 0;--> statement-breakpoint
+ALTER TABLE "reward_milestones" ADD COLUMN "required_earnings_micro" bigint DEFAULT 0 NOT NULL;

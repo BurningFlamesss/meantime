@@ -1,0 +1,50 @@
+/* studio: styles for this feature. */
+
+/* Variant tabs: A is fixed; B and C carry a remove control, and "+ Add
+   variant" sits after the last tab until there are three. */
+.variant-tabs{flex-wrap:wrap}
+.variant-tabs .variant-tab{display:inline-flex;align-items:center;border-radius:4px;transition:background-color .2s}
+.variant-tabs .variant-tab.selected{background:#25252c}
+.variant-tabs .variant-tab>button.selected{background:transparent}
+.variant-tabs .variant-tab>.variant-remove{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;margin-right:4px;border:0;border-radius:4px;background:transparent;color:#6f6f7b;transition:color .2s,background-color .2s}
+.variant-tabs .variant-tab>.variant-remove:hover:not(:disabled){color:#e3e3e9;background:#ffffff10}
+.variant-tabs .variant-tab>.variant-remove:focus-visible{outline:1px solid var(--emerald);outline-offset:1px}
+.variant-tabs>.variant-add{display:inline-flex;align-items:center;gap:6px;border:1px dashed var(--line);border-radius:4px;background:transparent;color:#8a8a96}
+.variant-tabs>.variant-add:hover:not(:disabled){color:#5fd3a5;border-color:#10b98166}
+.variant-tabs button:disabled{opacity:.45;cursor:not-allowed}
+
+/* Daily and total caps. */
+.budget-control>.panel-header:has(+.budget-help){margin-bottom:6px}
+.budget-control .budget-help{margin:0;font-size:12px;line-height:1.45;color:#85858f}
+.budget-control .range-stepper{margin-top:18px}
+.total-cap{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.total-cap-toggle{display:flex;align-items:flex-start;gap:10px;font-size:12px;line-height:1.45;color:#a9a9b4;cursor:pointer}
+.total-cap-toggle>input{margin:2px 0 0;accent-color:var(--emerald)}
+.total-cap-toggle>span{display:grid;gap:2px}
+.total-cap-toggle b{color:#e3e3e9;font-weight:500}
+.total-cap-toggle small{font-size:11.5px;color:#85858f}
+.total-cap-body{margin-top:14px}
+.total-cap-presets{margin:10px 0 0}
+.total-cap-note{margin:10px 0 0;font-size:11px;color:#85858f;font-variant-numeric:tabular-nums}
+.total-cap-warning{margin:10px 0 0;font-size:12px;line-height:1.45;color:#e0b34f}
+
+/* Forecast: the range on one line, then where the spend comes from. The
+   range sits in a 236px column, so it is set small enough not to wrap. */
+.forecast-block .forecast-number{font-size:21px;line-height:1.2;margin:16px 0 14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.forecast-block .forecast-number>span{white-space:normal;font-size:11.5px;margin-top:4px}
+.forecast-math{display:grid;gap:6px;margin:0 0 12px;padding:10px 0;border-block:1px solid var(--line);font-size:12px}
+.forecast-math>div{display:flex;justify-content:space-between;gap:12px}
+.forecast-math dt{color:#85858f}
+.forecast-math dd{margin:0;color:#c9c9d1;text-align:right;font-variant-numeric:tabular-nums}
+.forecast-low{margin:0 0 16px;font-size:11.5px;line-height:1.5;color:#7c7c89}
+
+/* Two-step for the brand login: full width under the header, like the funds
+   panel below it, so it does not leave a half-empty row. */
+.advertiser-security{margin:0 0 28px}
+
+/* The two-column dock (bid | daily cap) from responsive.css is too tight for
+   the steppers and the total-cap field on phones: stack it. */
+@media(max-width:650px){
+  .targeting-dock{grid-template-columns:minmax(0,1fr)}
+  .budget-control{padding-top:24px;margin-top:22px;border-top:1px solid var(--line)}
+}

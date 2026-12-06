@@ -1,4 +1,5 @@
 import { getApiBase } from "./api-client";
+import { IS_DEV_MODE } from "./mode";
 import { STORAGE_KEYS, storageGet, storageSet, uuidv4, type Identity } from "./storage";
 
 const INSTALL_ID_KEY = "install_id";
@@ -35,15 +36,35 @@ async function installId(): Promise<string> {
   return id;
 }
 
-function authErrorMessage(status: number, body: string): string {
-  let code = "";
+/** A refused sign-in: `message` is for the user, `code` is the API's error code. */
+export class AuthError extends Error {
+  constructor(
+    message: string,
+    public readonly code: string,
+  ) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
+function errorCode(body: string): string {
   try {
-    code = (JSON.parse(body) as { error?: string }).error ?? "";
+    return (JSON.parse(body) as { error?: string }).error ?? "";
   } catch {
     // Non-JSON error body; fall back to the status.
+    return "";
   }
+}
+
+function authErrorMessage(status: number, code: string): string {
   if (status === 409 || code === "email_taken") {
     return "That email already has an account. Sign in instead.";
+  }
+  if (code === "invalid_mfa_code") {
+    return "That code did not work. Use the current 6-digit code or a recovery code.";
+  }
+  if (code === "mfa_challenge_expired") {
+    return "That sign-in took too long. Enter your password again.";
   }
   if (status === 401 || code === "invalid_credentials") {
     return "Email or password is incorrect.";
@@ -52,35 +73,63 @@ function authErrorMessage(status: number, body: string): string {
   if (status === 400 || code === "validation_failed") {
     return "Check your email and use a password of at least 10 characters.";
   }
-  return "Could not reach the server. Check the server URL and try again.";
+  // The server answered, so "could not reach" would send people checking the
+  // wrong thing.
+  if (status >= 500) return "The MeanTime server had a problem. Try again in a moment.";
+  return `Sign-in failed (HTTP ${status}). Try again.`;
 }
 
-export async function authenticate(
-  mode: AuthMode,
-  email: string,
-  password: string,
-): Promise<Identity> {
-  const base = await getApiBase();
+/**
+ * Only development builds have a server URL field to point at, so name the
+ * URL there: a wrong saved server otherwise looks exactly like a stopped API.
+ */
+function unreachableMessage(base: string): string {
+  return IS_DEV_MODE
+    ? `Could not reach the MeanTime server at ${base}. Check that the API is running, or change the URL in Server settings.`
+    : "Could not reach MeanTime. Check your connection and try again.";
+}
+
+/** Two-step sign-in is on: the password was right, a code is still needed. */
+export interface MfaChallenge {
+  mfaToken: string;
+  email: string;
+}
+
+export type AuthResult =
+  { kind: "signed_in"; identity: Identity } | { kind: "mfa"; challenge: MfaChallenge };
+
+async function deviceSignals(): Promise<{ deviceId: string; fingerprintHash: string }> {
   const deviceId = await installId();
-  const fingerprintHash = await sha256Hex(`mt-install:${deviceId}`);
+  return { deviceId, fingerprintHash: await sha256Hex(`mt-install:${deviceId}`) };
+}
 
-  const res = await fetch(`${base}/auth/${mode}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({
-      email: email.trim().toLowerCase(),
-      password,
-      deviceId,
-      fingerprintHash,
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(authErrorMessage(res.status, body));
+async function postAuth(path: string, body: Record<string, unknown>): Promise<unknown> {
+  const base = await getApiBase();
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    // fetch rejects (the browser's bare "Failed to fetch") when the server is
+    // down or the build's host grants do not cover it; say that plainly.
+    throw new AuthError(unreachableMessage(base), "network_error");
   }
+  if (!res.ok) {
+    const code = errorCode(await res.text().catch(() => ""));
+    throw new AuthError(authErrorMessage(res.status, code), code);
+  }
+  return res.json();
+}
 
-  const data = (await res.json()) as AuthResponse;
-  if (!data.accessToken || !data.refreshToken) {
+async function storeSession(
+  data: Partial<AuthResponse>,
+  deviceId: string,
+  email: string,
+): Promise<Identity> {
+  if (!data.userId || !data.accessToken || !data.refreshToken || !data.refreshExpiresAt) {
     throw new Error("The server returned an incomplete session. Try again.");
   }
   const identity: Identity = {
@@ -89,10 +138,41 @@ export async function authenticate(
     accessToken: data.accessToken,
     refreshToken: data.refreshToken,
     tokenExpiresAt: data.refreshExpiresAt,
-    email: email.trim().toLowerCase(),
+    email,
   };
   await storageSet(STORAGE_KEYS.IDENTITY, identity);
   return identity;
+}
+
+export async function authenticate(
+  mode: AuthMode,
+  email: string,
+  password: string,
+): Promise<AuthResult> {
+  const normalized = email.trim().toLowerCase();
+  const { deviceId, fingerprintHash } = await deviceSignals();
+  const data = (await postAuth(`/auth/${mode}`, {
+    email: normalized,
+    password,
+    deviceId,
+    fingerprintHash,
+  })) as Partial<AuthResponse> & { mfaRequired?: boolean; mfaToken?: string };
+  if (data.mfaRequired && data.mfaToken) {
+    return { kind: "mfa", challenge: { mfaToken: data.mfaToken, email: normalized } };
+  }
+  return { kind: "signed_in", identity: await storeSession(data, deviceId, normalized) };
+}
+
+/** Second step: the code from the authenticator app, or a recovery code. */
+export async function verifyMfa(challenge: MfaChallenge, code: string): Promise<Identity> {
+  const { deviceId, fingerprintHash } = await deviceSignals();
+  const data = (await postAuth("/auth/mfa/verify", {
+    mfaToken: challenge.mfaToken,
+    code: code.replace(/\s+/g, "").toLowerCase(),
+    deviceId,
+    fingerprintHash,
+  })) as Partial<AuthResponse>;
+  return storeSession(data, deviceId, challenge.email);
 }
 
 /** Revoke the session server-side, then remove it locally. */

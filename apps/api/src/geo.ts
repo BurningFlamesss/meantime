@@ -1,14 +1,23 @@
 import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { Reader, type AsnResponse, type CountryResponse } from "mmdb-lib";
+import {
+  LOCAL_GEO_CLUSTER,
+  UNKNOWN_GEO_CLUSTER,
+  clusterForCountry,
+} from "@meantime/shared";
 
 /**
  * Privacy-preserving geo resolution. The raw client IP is used only in
- * memory, mapped to a coarse geo cluster (e.g. "NA-EAST"), and then
- * discarded. The IP is never stored in plaintext and never sent to the
- * client — impressions and analytics carry only the cluster label.
+ * memory, looked up in an offline database on this host, mapped to a coarse
+ * cluster (e.g. "NA-EAST"), and discarded. No IP leaves the process: there is
+ * no lookup service to call, so no third party learns who visits. The
+ * country code is dropped too; impressions and analytics carry the cluster.
  *
- * The lookup table is intentionally coarse: first-octet ranges are a
- * placeholder for a real MaxMind/DB-IP dataset loaded at deploy time. What
- * matters architecturally is the boundary: IP in → cluster out, IP gone.
+ * The databases are DB-IP's free "IP to Country Lite" and "IP to ASN Lite"
+ * (CC BY 4.0, monthly), fetched by `pnpm geoip:update`. Without them every
+ * public IP resolves to XX-UNKNOWN, so geo-targeted campaigns match nobody;
+ * `productionIssues` warns about that.
  */
 
 export interface GeoResolution {
@@ -17,27 +26,40 @@ export interface GeoResolution {
   ipHash: string; // SHA-256 with a per-deploy salt, for equality checks only
 }
 
-/**
- * Coarse region bands by first octet — replace with a real GeoIP dataset.
- */
-const REGION_BY_FIRST_OCTET: Array<[min: number, max: number, cluster: string]> = [
-  [3, 15, "NA-EAST"],
-  [16, 34, "NA-WEST"],
-  [35, 50, "NA-EAST"],
-  [51, 52, "EU-WEST"],
-  [52, 54, "NA-WEST"],
-  [54, 76, "EU-WEST"],
-  [77, 88, "EU-CENTRAL"],
-  [89, 95, "EU-EAST"],
-  [101, 106, "APAC-SE"],
-  [110, 126, "APAC-EAST"],
-  [128, 143, "NA-EAST"],
-  [144, 172, "NA-WEST"],
-  [176, 188, "EU-WEST"],
-  [196, 197, "AF-NORTH"],
-  [200, 201, "LATAM"],
-  [202, 203, "APAC-SE"],
-];
+interface GeoDatabases {
+  country: Reader<CountryResponse> | null;
+  asn: Reader<AsnResponse> | null;
+}
+
+const databases: GeoDatabases = { country: null, asn: null };
+
+/** Loopback, private, link-local and CGNAT space: never in a GeoIP database. */
+export function isLocalAddress(ip: string): boolean {
+  const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) {
+    const [a = 0, b = 0] = v4.split(".").map(Number);
+    return (
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  const lower = ip.toLowerCase();
+  return lower === "::1" || lower.startsWith("fe80:") || /^f[cd][0-9a-f]{2}:/.test(lower);
+}
+
+function lookup<T extends CountryResponse | AsnResponse>(reader: Reader<T> | null, ip: string): T | null {
+  if (!reader) return null;
+  try {
+    return reader.get(ip);
+  } catch {
+    // A malformed address (a misconfigured proxy header) is just unknown.
+    return null;
+  }
+}
 
 /**
  * The salt comes from the validated environment, threaded through by callers.
@@ -47,26 +69,14 @@ const REGION_BY_FIRST_OCTET: Array<[min: number, max: number, cluster: string]> 
  */
 export function resolveGeo(ip: string | undefined, salt: string): GeoResolution {
   const ipHash = createHash("sha256").update(`${salt}:${ip ?? ""}`).digest("hex");
-  if (!ip) return { cluster: "XX-UNKNOWN", asn: null, ipHash };
+  if (!ip) return { cluster: UNKNOWN_GEO_CLUSTER, asn: null, ipHash };
+  if (isLocalAddress(ip)) return { cluster: LOCAL_GEO_CLUSTER, asn: null, ipHash };
 
-  // Private / loopback / CGNAT ranges get a local cluster.
-  if (
-    ip.startsWith("10.") ||
-    ip.startsWith("192.168.") ||
-    ip.startsWith("127.") ||
-    ip.startsWith("169.254.") ||
-    ip.startsWith("100.64.") ||
-    ip === "::1"
-  ) {
-    return { cluster: "XX-LOCAL", asn: null, ipHash };
-  }
-
-  const first = Number(ip.split(".")[0]);
-  if (Number.isNaN(first)) return { cluster: "XX-UNKNOWN", asn: null, ipHash };
-  for (const [min, max, cluster] of REGION_BY_FIRST_OCTET) {
-    if (first >= min && first <= max) return { cluster, asn: null, ipHash };
-  }
-  return { cluster: "XX-UNKNOWN", asn: null, ipHash };
+  const place = lookup(databases.country, ip);
+  const country = place?.country?.iso_code ?? place?.registered_country?.iso_code ?? null;
+  const cluster = clusterForCountry(country, place?.continent?.code ?? null);
+  const asn = lookup(databases.asn, ip)?.autonomous_system_number ?? null;
+  return { cluster, asn, ipHash };
 }
 
 /**
@@ -75,4 +85,77 @@ export function resolveGeo(ip: string | undefined, salt: string): GeoResolution 
  */
 export function clusterForIp(ip: string | undefined, salt: string): string {
   return resolveGeo(ip, salt).cluster;
+}
+
+/* ------------------------------- loading ------------------------------- */
+
+interface GeoLog {
+  info(obj: object, msg: string): void;
+  warn(obj: object, msg: string): void;
+}
+
+/** A monthly file; checking twice a day picks up an update within hours. */
+const RELOAD_INTERVAL_MS = 12 * 60 * 60_000;
+
+function loadReader<T extends CountryResponse | AsnResponse>(
+  path: string,
+  log: GeoLog,
+  label: string,
+): Reader<T> | null {
+  try {
+    const reader = new Reader<T>(readFileSync(path));
+    log.info({ database: label, built: new Date(reader.metadata.buildEpoch).toISOString() }, "geoip database loaded");
+    return reader;
+  } catch (error) {
+    log.warn({ database: label, err: error instanceof Error ? error.message : String(error) }, "geoip database unavailable");
+    return null;
+  }
+}
+
+function mtimeOf(path: string): number | null {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Load the databases now and reload one when its file changes (a monthly
+ * `pnpm geoip:update` needs no restart). A failed reload keeps the reader
+ * already in memory. Returns a stop function for shutdown.
+ */
+export function startGeoIp(
+  paths: { country?: string; asn?: string },
+  log: GeoLog,
+): () => void {
+  const seen = new Map<string, number | null>();
+  const refresh = (initial: boolean) => {
+    if (paths.country) {
+      const mtime = mtimeOf(paths.country);
+      if (initial || (mtime !== null && mtime !== seen.get(paths.country))) {
+        const reader = loadReader<CountryResponse>(paths.country, log, "country");
+        if (reader || initial) databases.country = reader ?? databases.country;
+        seen.set(paths.country, mtime);
+      }
+    }
+    if (paths.asn) {
+      const mtime = mtimeOf(paths.asn);
+      if (initial || (mtime !== null && mtime !== seen.get(paths.asn))) {
+        const reader = loadReader<AsnResponse>(paths.asn, log, "asn");
+        if (reader || initial) databases.asn = reader ?? databases.asn;
+        seen.set(paths.asn, mtime);
+      }
+    }
+  };
+  refresh(true);
+  if (!paths.country && !paths.asn) return () => undefined;
+  const timer = setInterval(() => refresh(false), RELOAD_INTERVAL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+/** Whether a country database is in memory, for `/admin/overview`. */
+export function geoIpLoaded(): boolean {
+  return databases.country !== null;
 }

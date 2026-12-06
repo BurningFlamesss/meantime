@@ -13,14 +13,25 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AdvertiserRouteImport } from './routes/advertiser'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as ExtensionRouteImport } from './routes/extension'
+import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
+import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as PayoutsRouteImport } from './routes/payouts'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as ReferralsRouteImport } from './routes/referrals'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as ResourcesRouteImport } from './routes/resources'
+import { Route as RewardsRouteImport } from './routes/rewards'
+import { Route as SecurityRouteImport } from './routes/security'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as SimulatorRouteImport } from './routes/simulator'
 import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
+import { Route as AdvertiserIndexRouteImport } from './routes/advertiser.index'
+import { Route as AdvertiserAnalyticsRouteImport } from './routes/advertiser.analytics'
 import { Route as RCodeRouteImport } from './routes/r.$code'
 
 const IndexRoute = IndexRouteImport.update({
@@ -43,6 +54,21 @@ const DashboardRoute = DashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ExtensionRoute = ExtensionRouteImport.update({
+  id: '/extension',
+  path: '/extension',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
+  id: '/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InsightsRoute = InsightsRouteImport.update({
+  id: '/insights',
+  path: '/insights',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PayoutsRoute = PayoutsRouteImport.update({
   id: '/payouts',
   path: '/payouts',
@@ -53,9 +79,34 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProfileRoute = ProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ReferralsRoute = ReferralsRouteImport.update({
   id: '/referrals',
   path: '/referrals',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResourcesRoute = ResourcesRouteImport.update({
+  id: '/resources',
+  path: '/resources',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RewardsRoute = RewardsRouteImport.update({
+  id: '/rewards',
+  path: '/rewards',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SecurityRoute = SecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -66,6 +117,11 @@ const SignInRoute = SignInRouteImport.update({
 const SignUpRoute = SignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SimulatorRoute = SimulatorRouteImport.update({
+  id: '/simulator',
+  path: '/simulator',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TasksRoute = TasksRouteImport.update({
@@ -83,6 +139,16 @@ const VerifyEmailRoute = VerifyEmailRouteImport.update({
   path: '/verify-email',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdvertiserIndexRoute = AdvertiserIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdvertiserRoute,
+} as any)
+const AdvertiserAnalyticsRoute = AdvertiserAnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
+  getParentRoute: () => AdvertiserRoute,
+} as any)
 const RCodeRoute = RCodeRouteImport.update({
   id: '/r/$code',
   path: '/r/$code',
@@ -92,48 +158,80 @@ const RCodeRoute = RCodeRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/advertiser': typeof AdvertiserRoute
+  '/advertiser': typeof AdvertiserRouteWithChildren
   '/dashboard': typeof DashboardRoute
+  '/extension': typeof ExtensionRoute
+  '/forgot-password': typeof ForgotPasswordRoute
+  '/insights': typeof InsightsRoute
   '/payouts': typeof PayoutsRoute
   '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
   '/referrals': typeof ReferralsRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/resources': typeof ResourcesRoute
+  '/rewards': typeof RewardsRoute
+  '/security': typeof SecurityRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/simulator': typeof SimulatorRoute
   '/tasks': typeof TasksRoute
   '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
+  '/advertiser/analytics': typeof AdvertiserAnalyticsRoute
   '/r/$code': typeof RCodeRoute
+  '/advertiser/': typeof AdvertiserIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/advertiser': typeof AdvertiserRoute
   '/dashboard': typeof DashboardRoute
+  '/extension': typeof ExtensionRoute
+  '/forgot-password': typeof ForgotPasswordRoute
+  '/insights': typeof InsightsRoute
   '/payouts': typeof PayoutsRoute
   '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
   '/referrals': typeof ReferralsRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/resources': typeof ResourcesRoute
+  '/rewards': typeof RewardsRoute
+  '/security': typeof SecurityRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/simulator': typeof SimulatorRoute
   '/tasks': typeof TasksRoute
   '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
+  '/advertiser/analytics': typeof AdvertiserAnalyticsRoute
   '/r/$code': typeof RCodeRoute
+  '/advertiser': typeof AdvertiserIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/advertiser': typeof AdvertiserRoute
+  '/advertiser': typeof AdvertiserRouteWithChildren
   '/dashboard': typeof DashboardRoute
+  '/extension': typeof ExtensionRoute
+  '/forgot-password': typeof ForgotPasswordRoute
+  '/insights': typeof InsightsRoute
   '/payouts': typeof PayoutsRoute
   '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
   '/referrals': typeof ReferralsRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/resources': typeof ResourcesRoute
+  '/rewards': typeof RewardsRoute
+  '/security': typeof SecurityRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/simulator': typeof SimulatorRoute
   '/tasks': typeof TasksRoute
   '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
+  '/advertiser/analytics': typeof AdvertiserAnalyticsRoute
   '/r/$code': typeof RCodeRoute
+  '/advertiser/': typeof AdvertiserIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -142,57 +240,98 @@ export interface FileRouteTypes {
     | '/admin'
     | '/advertiser'
     | '/dashboard'
+    | '/extension'
+    | '/forgot-password'
+    | '/insights'
     | '/payouts'
     | '/privacy'
+    | '/profile'
     | '/referrals'
+    | '/reset-password'
+    | '/resources'
+    | '/rewards'
+    | '/security'
     | '/sign-in'
     | '/sign-up'
+    | '/simulator'
     | '/tasks'
     | '/terms'
     | '/verify-email'
+    | '/advertiser/analytics'
     | '/r/$code'
+    | '/advertiser/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/admin'
-    | '/advertiser'
     | '/dashboard'
+    | '/extension'
+    | '/forgot-password'
+    | '/insights'
     | '/payouts'
     | '/privacy'
+    | '/profile'
     | '/referrals'
+    | '/reset-password'
+    | '/resources'
+    | '/rewards'
+    | '/security'
     | '/sign-in'
     | '/sign-up'
+    | '/simulator'
     | '/tasks'
     | '/terms'
     | '/verify-email'
+    | '/advertiser/analytics'
     | '/r/$code'
+    | '/advertiser'
   id:
     | '__root__'
     | '/'
     | '/admin'
     | '/advertiser'
     | '/dashboard'
+    | '/extension'
+    | '/forgot-password'
+    | '/insights'
     | '/payouts'
     | '/privacy'
+    | '/profile'
     | '/referrals'
+    | '/reset-password'
+    | '/resources'
+    | '/rewards'
+    | '/security'
     | '/sign-in'
     | '/sign-up'
+    | '/simulator'
     | '/tasks'
     | '/terms'
     | '/verify-email'
+    | '/advertiser/analytics'
     | '/r/$code'
+    | '/advertiser/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
-  AdvertiserRoute: typeof AdvertiserRoute
+  AdvertiserRoute: typeof AdvertiserRouteWithChildren
   DashboardRoute: typeof DashboardRoute
+  ExtensionRoute: typeof ExtensionRoute
+  ForgotPasswordRoute: typeof ForgotPasswordRoute
+  InsightsRoute: typeof InsightsRoute
   PayoutsRoute: typeof PayoutsRoute
   PrivacyRoute: typeof PrivacyRoute
+  ProfileRoute: typeof ProfileRoute
   ReferralsRoute: typeof ReferralsRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
+  ResourcesRoute: typeof ResourcesRoute
+  RewardsRoute: typeof RewardsRoute
+  SecurityRoute: typeof SecurityRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
+  SimulatorRoute: typeof SimulatorRoute
   TasksRoute: typeof TasksRoute
   TermsRoute: typeof TermsRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
@@ -229,6 +368,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/extension': {
+      id: '/extension'
+      path: '/extension'
+      fullPath: '/extension'
+      preLoaderRoute: typeof ExtensionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/forgot-password': {
+      id: '/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/forgot-password'
+      preLoaderRoute: typeof ForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/insights': {
+      id: '/insights'
+      path: '/insights'
+      fullPath: '/insights'
+      preLoaderRoute: typeof InsightsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/payouts': {
       id: '/payouts'
       path: '/payouts'
@@ -243,11 +403,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/profile': {
+      id: '/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof ProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/referrals': {
       id: '/referrals'
       path: '/referrals'
       fullPath: '/referrals'
       preLoaderRoute: typeof ReferralsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/resources': {
+      id: '/resources'
+      path: '/resources'
+      fullPath: '/resources'
+      preLoaderRoute: typeof ResourcesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/rewards': {
+      id: '/rewards'
+      path: '/rewards'
+      fullPath: '/rewards'
+      preLoaderRoute: typeof RewardsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/security': {
+      id: '/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof SecurityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -262,6 +457,13 @@ declare module '@tanstack/react-router' {
       path: '/sign-up'
       fullPath: '/sign-up'
       preLoaderRoute: typeof SignUpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/simulator': {
+      id: '/simulator'
+      path: '/simulator'
+      fullPath: '/simulator'
+      preLoaderRoute: typeof SimulatorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tasks': {
@@ -285,6 +487,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VerifyEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/advertiser/': {
+      id: '/advertiser/'
+      path: '/'
+      fullPath: '/advertiser/'
+      preLoaderRoute: typeof AdvertiserIndexRouteImport
+      parentRoute: typeof AdvertiserRoute
+    }
+    '/advertiser/analytics': {
+      id: '/advertiser/analytics'
+      path: '/analytics'
+      fullPath: '/advertiser/analytics'
+      preLoaderRoute: typeof AdvertiserAnalyticsRouteImport
+      parentRoute: typeof AdvertiserRoute
+    }
     '/r/$code': {
       id: '/r/$code'
       path: '/r/$code'
@@ -295,16 +511,39 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AdvertiserRouteChildren {
+  AdvertiserAnalyticsRoute: typeof AdvertiserAnalyticsRoute
+  AdvertiserIndexRoute: typeof AdvertiserIndexRoute
+}
+
+const AdvertiserRouteChildren: AdvertiserRouteChildren = {
+  AdvertiserAnalyticsRoute: AdvertiserAnalyticsRoute,
+  AdvertiserIndexRoute: AdvertiserIndexRoute,
+}
+
+const AdvertiserRouteWithChildren = AdvertiserRoute._addFileChildren(
+  AdvertiserRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
-  AdvertiserRoute: AdvertiserRoute,
+  AdvertiserRoute: AdvertiserRouteWithChildren,
   DashboardRoute: DashboardRoute,
+  ExtensionRoute: ExtensionRoute,
+  ForgotPasswordRoute: ForgotPasswordRoute,
+  InsightsRoute: InsightsRoute,
   PayoutsRoute: PayoutsRoute,
   PrivacyRoute: PrivacyRoute,
+  ProfileRoute: ProfileRoute,
   ReferralsRoute: ReferralsRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
+  ResourcesRoute: ResourcesRoute,
+  RewardsRoute: RewardsRoute,
+  SecurityRoute: SecurityRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
+  SimulatorRoute: SimulatorRoute,
   TasksRoute: TasksRoute,
   TermsRoute: TermsRoute,
   VerifyEmailRoute: VerifyEmailRoute,

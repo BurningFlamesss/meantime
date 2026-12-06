@@ -4,6 +4,13 @@ import { BaseAdapter, type MountTarget } from "./base";
 export class OpenAiAdapter extends BaseAdapter {
   readonly platformId = "openai";
   readonly config = PLATFORM_CONFIGS.openai;
+  protected override readonly userTurnSelectors = [
+    "article[data-testid*='conversation-turn']",
+    "[data-turn-key]",
+    "[data-testid*='conversation-turn']",
+    "[data-content-search-unit-key]",
+    "article",
+  ];
 
   override getMessageKey(node: HTMLElement | null): string | HTMLElement | null {
     if (!node) return null;
@@ -93,14 +100,6 @@ export class OpenAiAdapter extends BaseAdapter {
     return null;
   }
 
-  override getThinkingSlot(): MountTarget | null {
-    // Mount inside the action row (copy/share/edit) so the ad sits inline
-    // with those buttons and never pushes the message below.
-    const user = this.findLatestUserMessage();
-    if (user) return this.getUserMessageActionSlot(user);
-    return null;
-  }
-
   override getAboveComposerSlot(): MountTarget | null {
     const portal = this.qs<HTMLElement>("[data-above-composer-portal='true']");
     if (portal) {
@@ -155,6 +154,8 @@ export class OpenAiAdapter extends BaseAdapter {
 export class GeminiAdapter extends BaseAdapter {
   readonly platformId = "gemini";
   readonly config = PLATFORM_CONFIGS.gemini;
+  /** user-query and model-response are siblings in one conversation container. */
+  protected override readonly userTurnSelectors = ["user-query", ".user-query-container", ".user-query"];
 
   override getUserMessageActionSlot(latestMessageNode: HTMLElement): MountTarget {
     const userQuery =
@@ -173,12 +174,6 @@ export class GeminiAdapter extends BaseAdapter {
       target.style.position = "relative";
     }
     return { element: target, position: "append" };
-  }
-
-  override getThinkingSlot(): MountTarget | null {
-    const user = this.findLatestUserMessage();
-    if (user) return this.getUserMessageActionSlot(user);
-    return null;
   }
 
   override getAiMessageFooterSlot(latestAiNode: HTMLElement): MountTarget | null {
@@ -233,6 +228,11 @@ export class GeminiAdapter extends BaseAdapter {
 export class ClaudeAdapter extends BaseAdapter {
   readonly platformId = "claude";
   readonly config = PLATFORM_CONFIGS.claude;
+  protected override readonly userTurnSelectors = [
+    "[data-test-render-count]",
+    "[data-cds='UserMessage']",
+    "[data-user-message-bubble]",
+  ];
 
   override getUserMessageActionSlot(latestMessageNode: HTMLElement): MountTarget {
     for (const sel of ["[data-cds='UserMessage']", "[data-user-message-bubble]"]) {
@@ -242,14 +242,6 @@ export class ClaudeAdapter extends BaseAdapter {
       }
     }
     return { element: latestMessageNode, position: "after" };
-  }
-
-  override getThinkingSlot(): MountTarget | null {
-    const user = this.findLatestUserMessage();
-    if (!user) return null;
-    // Mount inside the action row (copy/share/edit) so the ad sits inline
-    // with those buttons and never pushes the message below.
-    return this.getUserMessageActionSlot(user);
   }
 
   /**
@@ -276,6 +268,11 @@ export class ClaudeAdapter extends BaseAdapter {
 export class DeepseekAdapter extends BaseAdapter {
   readonly platformId = "deepseek";
   readonly config = PLATFORM_CONFIGS.deepseek;
+  protected override readonly userTurnSelectors = [
+    "[data-virtual-list-item-key]",
+    "div.ds-message",
+    "[class*='message-row']",
+  ];
 
   override getUserMessageActionSlot(latestMessageNode: HTMLElement): MountTarget {
     const bubble = latestMessageNode.closest<HTMLElement>("[data-user-message-bubble], [class*='user-bubble'], [class*='message-bubble']");
@@ -287,14 +284,6 @@ export class DeepseekAdapter extends BaseAdapter {
     const target = actionRow ?? latestMessageNode;
     target.style.position = "relative";
     return { element: target, position: "append" };
-  }
-
-  override getThinkingSlot(): MountTarget | null {
-    const user = this.findLatestUserMessage();
-    if (!user) return null;
-    // Mount inside the action row (copy/share/edit) so the ad sits inline
-    // with those buttons and never pushes the message below.
-    return this.getUserMessageActionSlot(user);
   }
 
   override getAboveComposerSlot(): MountTarget | null {
@@ -315,6 +304,12 @@ export class DeepseekAdapter extends BaseAdapter {
 export class GrokAdapter extends BaseAdapter {
   readonly platformId = "grok";
   readonly config = PLATFORM_CONFIGS.grok;
+  protected override readonly userTurnSelectors = [
+    "[id^='response-']",
+    "[class*='message-row']",
+    "article",
+    "li",
+  ];
 
   /** x.com hosts Grok only under /i/grok; grok.com matches everywhere. */
   override matches(hostname: string, pathname: string): boolean {
@@ -338,15 +333,6 @@ export class GrokAdapter extends BaseAdapter {
     const target = actionRow ?? latestMessageNode;
     target.style.position = "relative";
     return { element: target, position: "append" };
-  }
-
-  /** Grok renders each bubble inside a message row; anchor in the action row */
-  override getThinkingSlot(): MountTarget | null {
-    const user = this.findLatestUserMessage();
-    if (!user) return null;
-    // Mount inside the action row (copy/share/edit) so the ad sits inline
-    // with those buttons and never pushes the message below.
-    return this.getUserMessageActionSlot(user);
   }
 
   override getAboveComposerSlot(): MountTarget | null {

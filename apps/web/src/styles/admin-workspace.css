@@ -1,0 +1,169 @@
+/* admin-workspace: the console's shell on the admin host (Layout.tsx AdminShell). */
+
+/* The "Admin" badge doubles as the workspace switcher. Unlike the site's
+   selector it stays at every width: on the console it is the only way back to
+   the other two workspaces besides the site link. */
+.new-nav-inner .admin-workspace-selector {
+  display: flex;
+}
+.admin-workspace-selector .admin-host-badge {
+  transition: border-color 0.2s, color 0.2s;
+}
+.admin-workspace-selector:hover .admin-host-badge,
+.admin-workspace-selector[data-state="open"] .admin-host-badge {
+  border-color: #10b981;
+  color: #6ee7b7;
+}
+.profile-dropdown [role="menuitem"].admin-workspace-current[data-disabled] {
+  cursor: default;
+  color: #f4f4f5;
+  opacity: 1;
+}
+.profile-dropdown [role="menuitem"].admin-workspace-current svg {
+  color: #34d399;
+}
+
+.admin-section-nav {
+  flex: 1;
+  justify-content: center;
+}
+
+.admin-session-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: #8d8d96;
+  white-space: nowrap;
+}
+.admin-session-clock::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+}
+
+.admin-lock-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: none;
+  padding: 7px 11px;
+  font-size: 11px;
+  color: #c2c2cc;
+  cursor: pointer;
+  transition: border-color 0.2s, color 0.2s;
+}
+.admin-lock-button:hover,
+.admin-lock-button:focus-visible {
+  border-color: #10b981;
+  color: #f4f4f5;
+}
+
+.admin-site-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #8d8d96;
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+.admin-site-link:hover {
+  color: #e8e8ed;
+}
+
+.admin-live-session-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #71717d;
+}
+
+/* Seven sections plus the session controls do not fit one row on a laptop
+   screen, so the console moves its sections to the second row earlier than
+   the site does. */
+@media (max-width: 1100px) {
+  .new-navbar[data-auth="admin"] .admin-section-nav {
+    display: none;
+  }
+  .new-navbar[data-auth="admin"] .mobile-route-nav {
+    display: flex;
+    align-items: center;
+    gap: 25px;
+    height: 42px;
+    padding: 0 28px;
+    border-top: 1px solid var(--line);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .new-navbar[data-auth="admin"] .mobile-route-nav > a {
+    font-size: 11px;
+    white-space: nowrap;
+    color: #71717d;
+    display: inline-flex;
+    align-items: center;
+    position: relative;
+    padding: 6px 0;
+  }
+  .new-navbar[data-auth="admin"] .mobile-route-nav > a.active {
+    color: #cce5d9;
+  }
+  .new-navbar[data-auth="admin"] .mobile-route-nav > a.active::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    height: 2px;
+    left: 0;
+    right: 0;
+    background: #10b981;
+    border-radius: 1px;
+  }
+}
+
+@media (max-width: 650px) {
+  .new-navbar[data-auth="admin"] .mobile-route-nav {
+    justify-content: flex-start;
+    padding: 0 19px;
+  }
+  .new-navbar[data-auth="admin"] .merch-wordmark {
+    display: none;
+  }
+  .new-navbar[data-auth="admin"] .nav-identity {
+    gap: 12px;
+  }
+  .new-navbar[data-auth="admin"] .admin-workspace-selector {
+    padding-left: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  /* The clock keeps its figure; Lock and the site link keep their icons. */
+  .new-navbar[data-auth="admin"] .admin-session-clock::before,
+  .admin-lock-button > span,
+  .admin-site-link > span {
+    display: none;
+  }
+}
+
+/* The site's own admin entry: the workspace menu carries it on wide screens,
+   and refresh.css hides that menu at 850px, so the nav takes over below it. */
+.new-desktop-nav > .nav-admin-entry {
+  display: none;
+}
+@media (max-width: 850px) {
+  .new-desktop-nav > .nav-admin-entry {
+    display: inline-flex;
+  }
+}
+
+/* One more link can push the visitor row past a phone's width; a centred row
+   that overflows clips its first link, so tighten it and fall back to start. */
+.mobile-route-nav:has(> .mobile-admin-entry) {
+  gap: 16px;
+  justify-content: safe center;
+}
