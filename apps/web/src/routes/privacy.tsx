@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 export const Route = createFileRoute("/privacy")({
+  head: () => ({ meta: [{ title: "Privacy policy | MeanTime" }] }),
   component: Privacy,
 });
 
@@ -43,14 +44,21 @@ function Privacy() {
         <p>
           Ad views and their eligibility signals (viewability, focus, cumulative
           time), ad interaction counts, coarse geo cluster, and account data
-          needed to pay you.
+          needed to pay you, such as a payout destination (for eSewa or Khalti,
+          the wallet&apos;s mobile number).
+        </p>
+        <p>
+          Advertisers who pay by card enter their card on Stripe&apos;s own
+          checkout page. MeanTime receives the payment result and keeps the
+          checkout session ID, never the card details.
         </p>
       </Section>
 
       <Section title="Ads are always labelled">
         <p>
-          Every ad is text-only and carries an explicit sponsorship label. It is
-          never disguised as native content.
+          Every ad is short text, with at most a small static brand logo, and
+          carries an explicit sponsorship label. It is never disguised as
+          native content.
         </p>
       </Section>
 

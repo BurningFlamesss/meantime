@@ -1,12 +1,30 @@
 import type { UserBalance } from "@meantime/shared";
 // Import the leaf module: the shared barrel would pull zod/db code into the
 // popup bundle just to read three pacing numbers.
-import { PACING } from "@meantime/shared/constants";
+import { PACING, PLATFORM_IDS } from "@meantime/shared/constants";
+import {
+  CONTENT_MODE_COPY,
+  DISPLAY_MODE_COPY,
+  PAUSE_MINUTES_INDEFINITE,
+  PAUSE_MINUTES_UNTIL_RESTART,
+  PAUSE_OPTIONS,
+  PLATFORM_LABELS,
+  type ContentMode,
+} from "@meantime/shared/pill";
 import { WEB_BASE, apiFetch, getApiBase, setApiBase } from "../../lib/api-client";
-import { authenticate, signOut, type AuthMode } from "../../lib/session";
+import {
+  AuthError,
+  authenticate,
+  signOut,
+  verifyMfa,
+  type AuthMode,
+  type MfaChallenge,
+} from "../../lib/session";
+import { IS_DEV_MODE } from "../../lib/mode";
 import {
   DEFAULT_AD_REQUEST_LIMIT,
   getSettings,
+  PAUSE_INDEFINITE,
   PAUSE_UNTIL_RESTART,
   pauseState,
   saveSettings,
@@ -20,6 +38,23 @@ import {
   type PromptCounter,
 } from "../../lib/storage";
 
+type PopupColorMode = "light" | "dark";
+
+const systemLight = window.matchMedia("(prefers-color-scheme: light)");
+
+function applyColorMode(mode: PopupColorMode): void {
+  document.documentElement.dataset.colorMode = mode;
+  const toggle = document.getElementById("theme-toggle");
+  if (!toggle) return;
+  const label = mode === "light" ? "Switch to dark mode" : "Switch to light mode";
+  toggle.title = label;
+  toggle.setAttribute("aria-label", label);
+}
+
+// Paint the system scheme before storage answers, so the popup does not
+// flash dark on a light desktop; a saved choice then overrides it.
+applyColorMode(systemLight.matches ? "light" : "dark");
+
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing popup element: ${id}`);
@@ -27,8 +62,21 @@ function el<T extends HTMLElement>(id: string): T {
 }
 
 async function init(): Promise<void> {
+  let colorMode = await storageGet<PopupColorMode | null>(STORAGE_KEYS.POPUP_COLOR_MODE, null);
+  if (colorMode) applyColorMode(colorMode);
+  systemLight.addEventListener("change", (event) => {
+    if (!colorMode) applyColorMode(event.matches ? "light" : "dark");
+  });
+  el<HTMLButtonElement>("theme-toggle").addEventListener("click", () => {
+    colorMode = document.documentElement.dataset.colorMode === "light" ? "dark" : "light";
+    applyColorMode(colorMode);
+    void storageSet(STORAGE_KEYS.POPUP_COLOR_MODE, colorMode);
+  });
+
   let settings = await getSettings();
   let authMode: AuthMode = "login";
+  // Held only while the popup is open; a closed popup starts again at the password.
+  let mfaChallenge: MfaChallenge | null = null;
 
   const authView = el<HTMLElement>("auth-view");
   const appView = el<HTMLElement>("app-view");
@@ -36,9 +84,17 @@ async function init(): Promise<void> {
   const authEmail = el<HTMLInputElement>("auth-email");
   const authPassword = el<HTMLInputElement>("auth-password");
   const authHint = el<HTMLElement>("auth-hint");
+  const authForgot = el<HTMLButtonElement>("auth-forgot");
+  const authReveal = el<HTMLButtonElement>("auth-reveal");
+  const authCaps = el<HTMLElement>("auth-caps");
   const authError = el<HTMLElement>("auth-error");
   const authSubmit = el<HTMLButtonElement>("auth-submit");
   const authToggle = el<HTMLButtonElement>("auth-toggle");
+  const codeForm = el<HTMLFormElement>("auth-code-form");
+  const codeInput = el<HTMLInputElement>("auth-code");
+  const codeError = el<HTMLElement>("auth-code-error");
+  const codeSubmit = el<HTMLButtonElement>("auth-code-submit");
+  const codeBack = el<HTMLButtonElement>("auth-code-back");
   const apiBase = el<HTMLInputElement>("api-base");
   const saveServer = el<HTMLButtonElement>("save-server");
   const serverNote = el<HTMLElement>("server-note");
@@ -59,9 +115,17 @@ async function init(): Promise<void> {
   const pauseResume = el<HTMLButtonElement>("pause-resume");
   const pauseDuration = el<HTMLSelectElement>("pause-duration");
   const pauseApply = el<HTMLButtonElement>("pause-apply");
+  const pauseRow = el<HTMLElement>("pause-row");
   const displayModeRadios = Array.from(
     document.querySelectorAll<HTMLInputElement>("input[name='displayMode']"),
   );
+  const contentModeRadios = Array.from(
+    document.querySelectorAll<HTMLInputElement>("input[name='contentMode']"),
+  );
+  const contentModeHint = el<HTMLElement>("content-mode-hint");
+  const displayModeHint = el<HTMLElement>("display-mode-hint");
+  const adsOnlyGroups = Array.from(document.querySelectorAll<HTMLElement>("[data-ads-only]"));
+  const siteToggles = el<HTMLElement>("site-toggles");
   const statBalance = el<HTMLElement>("stat-balance");
   const statCache = el<HTMLElement>("stat-cache");
   const statPending = el<HTMLElement>("stat-pending");
@@ -79,12 +143,76 @@ async function init(): Promise<void> {
   let signedIn = false;
 
   apiBase.value = await getApiBase();
+  // The server field is a development aid; store builds use their fixed API.
+  if (!IS_DEV_MODE) apiBase.closest("details")?.remove();
+
+  // Every label below comes from @meantime/shared/pill, the same copy the
+  // in-page pill and the web previews use, so the three never drift apart.
+  for (const node of document.querySelectorAll<HTMLElement>("[data-mode-label]")) {
+    const copy = DISPLAY_MODE_COPY[node.dataset.modeLabel === "wait_time_only" ? "wait_time_only" : "persist_until_5s"];
+    node.textContent = copy.label;
+    node.closest("label")?.setAttribute("title", copy.description);
+  }
+  for (const node of document.querySelectorAll<HTMLElement>("[data-content-label]")) {
+    const copy = CONTENT_MODE_COPY[node.dataset.contentLabel === "insights" ? "insights" : "ads"];
+    node.textContent = copy.label;
+    node.closest("label")?.setAttribute("title", copy.description);
+  }
+  pauseDuration.replaceChildren(
+    ...PAUSE_OPTIONS.map(({ minutes, label }) => {
+      const option = document.createElement("option");
+      option.value = String(minutes);
+      option.textContent = label;
+      return option;
+    }),
+  );
+
+  const siteInputs = new Map<string, HTMLInputElement>();
+  for (const id of PLATFORM_IDS) {
+    const row = document.createElement("div");
+    row.className = "popup-site-setting";
+    const name = document.createElement("span");
+    name.textContent = PLATFORM_LABELS[id];
+    const toggle = document.createElement("label");
+    toggle.className = "switch";
+    toggle.setAttribute("aria-label", `Show on ${PLATFORM_LABELS[id]}`);
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.addEventListener("change", async () => {
+      settings = { ...settings, platforms: { ...settings.platforms, [id]: input.checked } };
+      await saveSettings({ platforms: settings.platforms });
+    });
+    toggle.append(input, document.createElement("i"));
+    row.append(name, toggle);
+    siteToggles.append(row);
+    siteInputs.set(id, input);
+  }
+
+  /** Mirror every stored setting onto the controls. */
+  function renderControls(): void {
+    for (const radio of placementRadios) radio.checked = radio.value === settings.placement;
+    for (const radio of displayModeRadios) radio.checked = radio.value === settings.displayMode;
+    for (const radio of contentModeRadios) radio.checked = radio.value === settings.contentMode;
+    theme.value = settings.theme ?? "auto";
+    maxDuration.value = String(settings.maxAdDurationSec ?? 15);
+    maxDurationLabel.textContent = `${settings.maxAdDurationSec ?? 15}s`;
+    contentModeHint.textContent = CONTENT_MODE_COPY[settings.contentMode].description;
+    displayModeHint.textContent = DISPLAY_MODE_COPY[settings.displayMode].description;
+    // Ad-only controls (how long an ad stays, its maximum length) mean nothing
+    // when no ad is ever requested.
+    for (const group of adsOnlyGroups) group.hidden = settings.contentMode === "insights";
+    for (const id of PLATFORM_IDS) {
+      const input = siteInputs.get(id);
+      if (input) input.checked = settings.platforms[id];
+    }
+  }
 
   function renderPause(): void {
     const state = pauseState(settings);
     enabled.checked = settings.enabled;
     powerLabel.textContent = settings.enabled ? "Making time count" : "Taking a pause";
     pauseBanner.hidden = !state.paused;
+    pauseRow.hidden = state.paused;
     if (!state.paused) return;
     pauseDetail.textContent = state.untilRestart
       ? "No ads will show until you restart the browser."
@@ -176,6 +304,7 @@ async function init(): Promise<void> {
       ? "Already have an account? Sign in"
       : "New here? Create an account";
     authHint.hidden = !registering;
+    authForgot.hidden = registering;
     authPassword.autocomplete = registering ? "new-password" : "current-password";
     authPassword.minLength = registering ? 10 : 1;
     authError.hidden = true;
@@ -199,7 +328,7 @@ async function init(): Promise<void> {
     try {
       const balance = await apiFetch<UserBalance>("/me/balance");
       // Reference design shows the vault at 3 decimals (micro-dollar precision).
-      statBalance.textContent = `$${(balance.availableMicro / 1_000_000).toFixed(3)}`;
+      statBalance.textContent = `$${(balance.availableMicro / 1_000_000).toFixed(4)}`;
     } catch {
       statBalance.textContent = "–";
     }
@@ -210,6 +339,8 @@ async function init(): Promise<void> {
     signedIn = !!identity;
     authView.hidden = signedIn;
     appView.hidden = !signedIn;
+    // Settings live in the signed-in view; signed out the button opened nothing.
+    settingsToggle.hidden = !signedIn;
     if (!identity) {
       statBalance.textContent = "–";
       statCache.textContent = "–";
@@ -267,16 +398,79 @@ async function init(): Promise<void> {
     authSubmit.disabled = true;
     try {
       await setApiBase(apiBase.value);
-      await authenticate(authMode, email, password);
+      const result = await authenticate(authMode, email, password);
       authPassword.value = "";
-      await chrome.runtime.sendMessage({ type: "prefetch_now" }).catch(() => undefined);
-      await renderSession();
+      // Do not leave the next account's password on screen.
+      if (authPassword.type === "text") authReveal.click();
+      if (result.kind === "mfa") {
+        showCodeStep(result.challenge);
+        return;
+      }
+      await finishSignIn();
     } catch (err) {
       authError.textContent =
         err instanceof Error ? err.message : "Could not sign in. Try again.";
       authError.hidden = false;
+      // Development builds: put the server field in view next to the error.
+      if (err instanceof AuthError && err.code === "network_error") {
+        apiBase.closest("details")?.setAttribute("open", "");
+      }
     } finally {
       authSubmit.disabled = false;
+    }
+  }
+
+  async function finishSignIn(): Promise<void> {
+    await chrome.runtime.sendMessage({ type: "prefetch_now" }).catch(() => undefined);
+    await renderSession();
+  }
+
+  function showCodeStep(challenge: MfaChallenge | null): void {
+    mfaChallenge = challenge;
+    const coding = challenge !== null;
+    authForm.hidden = coding;
+    codeForm.hidden = !coding;
+    codeInput.value = "";
+    codeError.hidden = true;
+    if (coding) codeInput.focus();
+    else authPassword.focus();
+  }
+
+  codeBack.addEventListener("click", () => showCodeStep(null));
+
+  codeForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void submitCode();
+  });
+
+  async function submitCode(): Promise<void> {
+    const challenge = mfaChallenge;
+    if (!challenge) return;
+    const code = codeInput.value.trim();
+    if (code.length < 6) {
+      codeError.textContent = "Enter the 6-digit code or a recovery code.";
+      codeError.hidden = false;
+      return;
+    }
+    codeError.hidden = true;
+    codeSubmit.disabled = true;
+    try {
+      await verifyMfa(challenge, code);
+      showCodeStep(null);
+      await finishSignIn();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not sign in. Try again.";
+      // An expired challenge cannot be retried with another code.
+      if (err instanceof AuthError && err.code === "mfa_challenge_expired") {
+        showCodeStep(null);
+        authError.textContent = message;
+        authError.hidden = false;
+        return;
+      }
+      codeError.textContent = message;
+      codeError.hidden = false;
+    } finally {
+      codeSubmit.disabled = false;
     }
   }
 
@@ -293,23 +487,29 @@ async function init(): Promise<void> {
   });
 
   enabled.checked = settings.enabled;
+  renderControls();
   for (const radio of placementRadios) {
-    radio.checked = radio.value === settings.placement;
     radio.addEventListener("change", async () => {
       if (!radio.checked) return;
       settings = { ...settings, placement: radio.value as ExtensionSettings["placement"] };
       await saveSettings({ placement: settings.placement });
     });
   }
-  theme.value = settings.theme ?? "auto";
-  maxDuration.value = String(settings.maxAdDurationSec ?? 15);
-  maxDurationLabel.textContent = `${settings.maxAdDurationSec ?? 15}s`;
   for (const radio of displayModeRadios) {
-    radio.checked = radio.value === settings.displayMode;
     radio.addEventListener("change", async () => {
       if (!radio.checked) return;
       settings = { ...settings, displayMode: radio.value as ExtensionSettings["displayMode"] };
+      renderControls();
       await saveSettings({ displayMode: settings.displayMode });
+    });
+  }
+  for (const radio of contentModeRadios) {
+    radio.addEventListener("change", async () => {
+      if (!radio.checked) return;
+      const contentMode: ContentMode = radio.value === "insights" ? "insights" : "ads";
+      settings = { ...settings, contentMode };
+      renderControls();
+      await saveSettings({ contentMode });
     });
   }
 
@@ -332,23 +532,51 @@ async function init(): Promise<void> {
   });
 
   pauseApply.addEventListener("click", async () => {
-    const choice = pauseDuration.value;
+    const minutes = Number(pauseDuration.value);
+    if (!Number.isFinite(minutes)) return;
     const snoozedUntil =
-      choice === "restart"
+      minutes === PAUSE_MINUTES_UNTIL_RESTART
         ? PAUSE_UNTIL_RESTART
-        : choice === "indefinite"
-          ? Number.MAX_SAFE_INTEGER
-          : Date.now() + Number(choice) * 60_000;
+        : minutes === PAUSE_MINUTES_INDEFINITE
+          ? PAUSE_INDEFINITE
+          : Date.now() + minutes * 60_000;
     settings = { ...settings, enabled: true, snoozedUntil };
     await saveSettings({ enabled: true, snoozedUntil });
     renderPause();
+  });
+
+  authForgot.addEventListener("click", () => {
+    // The web page asks for the email itself; keep it out of the URL.
+    void chrome.tabs.create({ url: `${WEB_BASE}/forgot-password` });
+  });
+
+  authReveal.addEventListener("click", () => {
+    const show = authPassword.type === "password";
+    authPassword.type = show ? "text" : "password";
+    const label = show ? "Hide password" : "Show password";
+    authReveal.setAttribute("aria-pressed", String(show));
+    authReveal.setAttribute("aria-label", label);
+    authReveal.title = label;
+    authPassword.focus();
+  });
+
+  // Reads only the modifier state, never the key or the field's value.
+  const checkCapsLock = (event: KeyboardEvent): void => {
+    authCaps.hidden = !event.getModifierState("CapsLock");
+  };
+  authPassword.addEventListener("keydown", checkCapsLock);
+  authPassword.addEventListener("keyup", checkCapsLock);
+  authPassword.addEventListener("blur", () => {
+    authCaps.hidden = true;
   });
 
   settingsToggle.addEventListener("click", () => {
     const toSettings = !overviewSection.hidden;
     overviewSection.hidden = toSettings;
     settingsSection.hidden = !toSettings;
-    settingsToggle.title = toSettings ? "Overview" : "Supported sites";
+    settingsToggle.title = toSettings ? "Overview" : "Settings";
+    settingsToggle.setAttribute("aria-label", settingsToggle.title);
+    settingsToggle.setAttribute("aria-expanded", String(toSettings));
   });
 
   maxDuration.addEventListener("input", () => {
@@ -396,19 +624,14 @@ async function init(): Promise<void> {
     if (changes[STORAGE_KEYS.SETTINGS]) {
       void getSettings().then((next) => {
         settings = next;
-        for (const radio of placementRadios) {
-          radio.checked = radio.value === settings.placement;
-        }
-        theme.value = settings.theme ?? "auto";
-        maxDuration.value = String(settings.maxAdDurationSec ?? 15);
-        maxDurationLabel.textContent = `${settings.maxAdDurationSec ?? 15}s`;
-        for (const radio of displayModeRadios) {
-          radio.checked = radio.value === settings.displayMode;
-        }
+        renderControls();
         renderPause();
-    if (settings.enabled) {
-      void chrome.runtime.sendMessage({ type: "prefetch_now" }).then(() => loadStatus()).catch(() => undefined);
-    }
+        if (settings.enabled && settings.contentMode === "ads") {
+          void chrome.runtime
+            .sendMessage({ type: "prefetch_now" })
+            .then(() => loadStatus())
+            .catch(() => undefined);
+        }
       });
     }
   });

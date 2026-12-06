@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",
+    "build:dev": "WXT_APP_MODE=development wxt build",
     "zip": "wxt zip",
     "typecheck": "tsc --noEmit"
   },

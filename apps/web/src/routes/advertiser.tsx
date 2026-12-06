@@ -6,5 +6,6 @@ import { createFileRoute, Outlet } from "@tanstack/react-router";
  * child route rendered nothing and `/advertiser/analytics` showed the studio.
  */
 export const Route = createFileRoute("/advertiser")({
+  head: () => ({ meta: [{ title: "Advertiser studio | MeanTime" }] }),
   component: () => <Outlet />,
 });

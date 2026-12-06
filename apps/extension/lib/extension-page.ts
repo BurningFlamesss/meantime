@@ -1,5 +1,11 @@
 import type { DisplayMode, Insight, Placement, ThemePreference } from "@meantime/shared";
 import {
+  INSIGHT_BADGE_LABEL,
+  PLATFORM_LABELS,
+  SPONSORED_INSIGHT_BADGE_LABEL,
+  type ContentMode,
+} from "@meantime/shared/pill";
+import {
   DEFAULT_SETTINGS,
   PAUSE_INDEFINITE,
   pauseState,
@@ -8,11 +14,12 @@ import {
   type PauseState,
 } from "./storage";
 
-/** AI sites the content script adapts (same order as the core `KNOWN_PLATFORMS`). */
-export const SUPPORTED_SITES = ["ChatGPT", "Claude", "Gemini", "DeepSeek", "Grok"] as const;
-export type SupportedSite = (typeof SUPPORTED_SITES)[number];
+/** AI sites the content script adapts, named as the popup names them. */
+export const SUPPORTED_SITES = Object.values(PLATFORM_LABELS);
+export type SupportedSite = string;
 
-export type ContentMode = "ads_in_insights" | "ads_only" | "insights_only";
+/** The same two modes as the popup; see `ExtensionSettings.contentMode`. */
+export type { ContentMode };
 
 /** Counts the extension page depicts. Money stays integer micro-dollars. */
 export interface ExtensionBalanceResponse {
@@ -59,7 +66,7 @@ export function initialModel(settings: ExtensionSettings = DEFAULT_SETTINGS): Ex
     enabled: settings.enabled,
     paused: pauseState(settings),
     running: false,
-    contentMode: "ads_in_insights",
+    contentMode: settings.contentMode,
     placement: settings.placement,
     displayMode: settings.displayMode,
     theme: settings.theme,
@@ -113,7 +120,8 @@ export function pauseDetail(state: PauseState): string {
 }
 
 export function insightKicker(sourceType: Insight["sourceType"]): string {
-  return sourceType === "advertiser" ? "Sponsored educational" : "Daily insight";
+  // The same badge the in-page tip pill shows.
+  return sourceType === "advertiser" ? SPONSORED_INSIGHT_BADGE_LABEL : INSIGHT_BADGE_LABEL;
 }
 
 /** Only http(s) destinations are ever handed to an anchor. */
@@ -139,11 +147,17 @@ export function safeDestination(url: string | null | undefined): string | null {
  */
 export async function applyControlPatch(
   patch: Partial<
-    Pick<ExtensionPageModel, "enabled" | "placement" | "displayMode" | "theme" | "maxAdDurationSec">
+    Pick<
+      ExtensionPageModel,
+      "enabled" | "contentMode" | "placement" | "displayMode" | "theme" | "maxAdDurationSec"
+    >
   >,
 ): Promise<void> {
   const next: Partial<ExtensionSettings> = {};
   if (typeof patch.enabled === "boolean") next.enabled = patch.enabled;
+  if (patch.contentMode === "ads" || patch.contentMode === "insights") {
+    next.contentMode = patch.contentMode;
+  }
   if (patch.placement === "thinking_indicator" || patch.placement === "above_composer") {
     next.placement = patch.placement;
   }
@@ -212,6 +226,10 @@ export function toInsightCard(insight: Insight | null): InsightCard | null {
   };
 }
 
-export function hasInsightCard(mode: ContentMode, insight: InsightCard | null): boolean {
-  return mode !== "ads_only" && insight !== null;
+/**
+ * One pill at a time: in "ads" mode a tip only stands in when no ad is
+ * available, so the depiction never shows the two together.
+ */
+export function hasInsightCard(mode: ContentMode, adAvailable: boolean, insight: InsightCard | null): boolean {
+  return insight !== null && (mode === "insights" || !adAvailable);
 }

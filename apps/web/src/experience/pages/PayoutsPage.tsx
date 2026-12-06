@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Wallet, Landmark, ArrowUpRight, ArrowDownToLine, Check, Download, Settings2, Plus } from "lucide-react";
+import { Wallet, Landmark, Smartphone, ArrowUpRight, ArrowDownToLine, Check, Download, Settings2, Plus } from "lucide-react";
 import { toast as toaster } from "sonner";
 import { PageHeader } from "../components/PageHeader";
 import { Segments } from "../components/Meters";
-import { DestinationSettings } from "../components/DestinationSettings";
+import { DestinationSettings, PAYOUT_METHOD_LABEL } from "../components/DestinationSettings";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../ui/dialog";
 import { useStore, money } from "../store";
 import { Protected } from "../Protected";
@@ -40,21 +40,16 @@ function PayoutsBody() {
   const withdraw = async () => {
     setBusy(true);
     try {
-      const method = p.payout_method as "paypal" | "wise" | "stripe_connect" | "usdc" | "usdt";
+      const method = p.payout_method;
       const dest = p.payout_destinations?.[method];
-      let address = "";
-      if (method === "paypal") {
-        address = dest?.address?.trim() || "";
-      } else if (method === "wise") {
-        address = dest?.address?.trim() || "";
-      } else if (method === "stripe_connect") {
-        address = dest?.address?.trim() || "";
-      } else if (method === "usdc" || method === "usdt") {
-        address = dest?.address?.trim() || "";
-      } else {
-        // bank rail: compose from bank + last4 if no address
-        address = dest ? `${dest.bank ?? ""} ${dest.last4 ?? ""}`.trim() : "";
-      }
+      // A bank destination stores only the bank name and last four digits;
+      // every wallet rail stores its address (eSewa/Khalti: the mobile number).
+      const address =
+        method === "wise"
+          ? dest
+            ? `${dest.bank ?? ""} ${dest.last4 ?? ""}`.trim()
+            : ""
+          : dest?.address?.trim() || "";
       if (!address) {
         toaster.error("Add a payout destination before requesting.");
         setBusy(false);
@@ -77,7 +72,7 @@ function PayoutsBody() {
           payouts
             .map(
               (t) =>
-                `${new Date(t.date).toISOString().slice(0, 10)},${(t.amount_mills / 1000).toFixed(3)},${t.method || "payout"},${t.status}`,
+                `${new Date(t.date).toISOString().slice(0, 10)},${(t.amount_mills / 1000).toFixed(6)},${t.method || "payout"},${t.status}`,
             )
             .join("\n"),
       ],
@@ -150,9 +145,12 @@ function PayoutsBody() {
           </div>
           <div className="payout-destinations">
             {([
-              ["wise", "Bank transfer", Landmark],
-              ["paypal", "Digital wallet", Wallet],
-            ] as const).map(([method, title, Icon]) => {
+              ["wise", Landmark],
+              ["paypal", Wallet],
+              ["esewa", Smartphone],
+              ["khalti", Smartphone],
+            ] as const).map(([method, Icon]) => {
+              const title = PAYOUT_METHOD_LABEL[method] ?? method;
               const d = p.payout_destinations?.[method];
               return (
                 <button
@@ -170,8 +168,8 @@ function PayoutsBody() {
                       {d
                         ? method === "wise"
                           ? `${d.bank ?? ""} · ${d.last4 ?? ""}`
-                          : d.address ?? "Demo destination"
-                        : "Demo destination"}
+                          : d.address ?? "Destination not set"
+                        : "Destination not set"}
                     </small>
                   </span>
                   {p.payout_method === method && <Check size={15} />}
@@ -279,7 +277,7 @@ function PayoutsBody() {
                 </div>
                 <div>
                   <strong>
-                    {t.method === "paypal" ? "Digital wallet" : "Bank transfer"}
+                    {PAYOUT_METHOD_LABEL[t.method ?? ""] ?? "Payout"}
                   </strong>
                   <span>
                     {new Date(t.date).toLocaleDateString()} · {t.status}
@@ -289,7 +287,7 @@ function PayoutsBody() {
                   <Check size={12} />
                   {t.status === "approved" ? "Completed" : t.status}
                 </span>
-                <b className="mono">{money(t.amount_mills, 3)}</b>
+                <b className="mono">{money(t.amount_mills, 4)}</b>
               </div>
             ))
         )}

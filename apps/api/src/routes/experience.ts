@@ -6,9 +6,14 @@ import {
   INTEREST_CATEGORIES,
   INTEREST_IDS,
   MAX_CAMPAIGN_VARIANTS,
+  PAYOUT_METHODS,
   PLATFORM_IDS,
   campaignInputSchema,
+  campaignVariantsInputSchema,
+  isNepalWalletMethod,
   minCpiForDuration,
+  normalizeNepalWalletId,
+  viewOutcome,
   type ExperienceCampaign,
   type ExperienceCampaignVariant,
   type ExperienceEvent,
@@ -42,6 +47,8 @@ import { requireAdvertiser, requireUser } from "../context.js";
 import { moderateCampaign, layaConfigFromEnv } from "../moderation/laya.js";
 import { referralCodeFor } from "../referrals.js";
 import { rateLimit } from "../rate-limit.js";
+import { toExperienceInsight, topicLabel } from "../insight-view.js";
+import { buildActivity, type DailyActivityRow, type HourlyActivityRow } from "../activity.js";
 
 const PLATFORM_SET = new Set<string>(PLATFORM_IDS);
 
@@ -49,26 +56,6 @@ const PLATFORM_SET = new Set<string>(PLATFORM_IDS);
 const TOPIC_BY_LABEL = new Map<string, string>(
   INTEREST_CATEGORIES.map((c) => [c.label.toLowerCase(), c.id]),
 );
-
-const INSIGHT_VISUAL: Record<string, ExperienceInsight["visual"]> = {
-  "tech.ai": "ai",
-  "tech.programming": "systems",
-  "tech.devtools": "systems",
-  "tech.cloud": "systems",
-  "tech.oss": "systems",
-  "tech.hardware": "hardware",
-  "science.math": "math",
-  "business.startups": "startup",
-  "business.entrepreneurship": "startup",
-};
-
-function topicLabel(categoryId: string): string {
-  return INTEREST_CATEGORIES.find((c) => c.id === categoryId)?.label ?? categoryId;
-}
-
-function visualFor(categoryId: string): ExperienceInsight["visual"] {
-  return INSIGHT_VISUAL[categoryId] ?? "decode";
-}
 
 function interestIdFor(labelOrId: string): string | null {
   if (INTEREST_IDS.includes(labelOrId as (typeof INTEREST_IDS)[number])) return labelOrId;
@@ -84,7 +71,7 @@ const extensionSettingsSchema = z.object({
 });
 
 const payoutDestinationSchema = z.object({
-  method: z.enum(["paypal", "stripe_connect", "wise", "usdc", "usdt"]),
+  method: z.enum(PAYOUT_METHODS),
   label: z.string().trim().min(2).max(50),
   holder: z.string().trim().max(80).optional(),
   bank: z.string().trim().max(80).optional(),
@@ -111,7 +98,7 @@ function claimStep(status: string): number {
 }
 
 function isDigitalWallet(method: PayoutMethod): boolean {
-  return method === "paypal" || method === "usdc" || method === "usdt";
+  return method === "paypal" || method === "usdc" || method === "usdt" || isNepalWalletMethod(method);
 }
 
 function destinationView(
@@ -129,21 +116,6 @@ function destinationView(
     ...(last4 ? { last4 } : {}),
     ...(isDigitalWallet(method) ? { address: display } : {}),
   };
-}
-
-function eventStatus(
-  earned: boolean,
-  status: string,
-  reasons: string[],
-  cumulativeVisibleMs: number,
-  durationSec: number,
-): string {
-  if (earned) return "credited";
-  const known = ["below_threshold", "window_blurred", "dismissed", "navigation", "snoozed"];
-  const match = reasons.find((r) => known.includes(r));
-  if (match) return match;
-  if (status === "verified" && cumulativeVisibleMs < durationSec * 1000) return "below_threshold";
-  return "dismissed";
 }
 
 export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
@@ -284,10 +256,53 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
 
     if (!user) return reply.code(404).send({ error: "user_missing" });
 
-    const [availableRow] = await ctx.db
-      .select({ total: sql<string>`coalesce(sum(${ledgerEntries.amountMicro}), 0)` })
-      .from(ledgerEntries)
-      .where(eq(ledgerEntries.account, `user:${userId}`));
+    const utcSubmitted = sql`(${impressions.submittedAt} at time zone 'UTC')`;
+    const [[availableRow], [pendingRow], dailyRows, hourlyRows] = await Promise.all([
+      ctx.db
+        .select({ total: sql<string>`coalesce(sum(${ledgerEntries.amountMicro}), 0)` })
+        .from(ledgerEntries)
+        .where(eq(ledgerEntries.account, `user:${userId}`)),
+      // Starter bonuses held until $5 of verified ad earnings.
+      ctx.db
+        .select({ total: sql<string>`coalesce(sum(${ledgerEntries.amountMicro}), 0)` })
+        .from(ledgerEntries)
+        .where(eq(ledgerEntries.account, `user_pending:${userId}`)),
+      ctx.db
+        .select({
+          day: sql<string>`to_char(date_trunc('day', ${utcSubmitted}), 'YYYY-MM-DD')`,
+          views: sql<string>`count(*)`,
+          earnedMicro: sql<string>`coalesce(sum(${impressions.earnedMicro}), 0)::text`,
+        })
+        .from(impressions)
+        .where(
+          and(
+            eq(impressions.userId, userId),
+            eq(impressions.earned, true),
+            sql`${impressions.submittedAt} > now() - interval '31 days'`,
+            // Lets impressions_user_idx (user_id, created_at) bound the scan.
+            sql`${impressions.createdAt} > now() - interval '32 days'`,
+          ),
+        )
+        .groupBy(sql`1`) satisfies Promise<DailyActivityRow[]>,
+      ctx.db
+        .select({
+          dow: sql<string>`extract(isodow from ${utcSubmitted})::int`,
+          hour: sql<string>`extract(hour from ${utcSubmitted})::int`,
+          views7: sql<string>`count(*) filter (where ${impressions.submittedAt} > now() - interval '7 days')`,
+          views30: sql<string>`count(*)`,
+        })
+        .from(impressions)
+        .where(
+          and(
+            eq(impressions.userId, userId),
+            eq(impressions.earned, true),
+            sql`${impressions.submittedAt} > now() - interval '30 days'`,
+            // Lets impressions_user_idx (user_id, created_at) bound the scan.
+            sql`${impressions.createdAt} > now() - interval '31 days'`,
+          ),
+        )
+        .groupBy(sql`1`, sql`2`) satisfies Promise<HourlyActivityRow[]>,
+    ]);
 
     const reactionsByInsight = new Map(
       reactionCounts.map((r) => [r.insightId, Number(r.count)]),
@@ -295,10 +310,11 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
     const referralEarnedMicro = bonusRows
       .filter((b) => b.entryType === "referral_bonus")
       .reduce((sum, b) => sum + Number(b.amountMicro), 0);
-    const pendingMicro = bonusRows
-      .filter((b) => b.entryType === "welcome_bonus" && b.memo?.includes("pending"))
-      .reduce((sum, b) => sum + Number(b.amountMicro), 0);
+    const pendingMicro = Math.max(0, Number(pendingRow?.total ?? 0));
 
+    // History shows the rail each payout was requested on, not the method the
+    // user prefers today.
+    const destinationMethod = new Map(destinationRows.map((d) => [d.id, d.method]));
     const transactions: ExperienceTransaction[] = [
       ...bonusRows
         .filter((b) => b.entryType === "referral_bonus")
@@ -321,7 +337,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
         kind: "payout" as const,
         amountMicro: Number(p.amountMicro),
         date: p.requestedAt.getTime(),
-        method: user.preferredPayoutMethod,
+        method: destinationMethod.get(p.destinationId) ?? user.preferredPayoutMethod,
         status: p.status,
       })),
     ].sort((a, b) => b.date - a.date);
@@ -329,6 +345,9 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
     const profile: ExperienceProfile = {
       email: user.email,
       displayName: user.displayName,
+      emailVerified: user.emailVerified,
+      avatar: user.avatar,
+      memberSince: user.createdAt.getTime(),
       availableMicro: Number(availableRow?.total ?? 0),
       pendingMicro,
       views: Number(viewRow?.views ?? 0),
@@ -362,7 +381,15 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
         ) as ExperienceProfile["extension"]["platforms"],
       },
       claims: Object.fromEntries(
-        claimRows.map((c) => [c.milestoneId, { status: c.claimStatus, step: claimStep(c.claimStatus) }]),
+        claimRows.map((c) => [
+          c.milestoneId,
+          {
+            status: c.claimStatus,
+            step: claimStep(c.claimStatus),
+            shippingCountry: c.shippingCountry,
+            hasShippingAddress: c.shippingSealed !== null,
+          },
+        ]),
       ),
       reads: reactionRows.filter((r) => r.kind === "read").map((r) => r.insightId),
       bookmarks: reactionRows.filter((r) => r.kind === "bookmark").map((r) => r.insightId),
@@ -378,7 +405,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
       payouts: payoutRows.map((p) => ({
         id: p.id,
         amountMicro: Number(p.amountMicro),
-        method: user.preferredPayoutMethod,
+        method: destinationMethod.get(p.destinationId) ?? user.preferredPayoutMethod,
         status: p.status,
         requestedAt: p.requestedAt.getTime(),
       })),
@@ -386,21 +413,9 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
       maxAdDurationSec: user.maxAdDurationSec,
     };
 
-    const insightItems: ExperienceInsight[] = insightRows.map((row) => ({
-      id: row.id,
-      title: row.title,
-      introduction: row.introduction,
-      body: row.content,
-      topicId: row.categoryId,
-      topic: topicLabel(row.categoryId),
-      author: row.authorAttribution ?? "MeanTime editorial",
-      source: row.sourceAttribution,
-      ctaLabel: row.ctaLabel,
-      seconds: row.estimatedReadSeconds,
-      sourceType: row.sourceType,
-      likes: reactionsByInsight.get(row.id) ?? 0,
-      visual: visualFor(row.categoryId),
-    }));
+    const insightItems: ExperienceInsight[] = insightRows.map((row) =>
+      toExperienceInsight(row, reactionsByInsight.get(row.id) ?? 0),
+    );
 
     const submissions: ExperienceSubmission[] = submissionRows.map((row) => ({
       id: row.id,
@@ -443,6 +458,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
           name: campaign.name,
           status: campaign.status,
           variants,
+          logo: campaign.logoDataUrl ?? null,
           topics: (campaign.targetInterestCategories ?? []).map(topicLabel),
           bidMicro: Number(campaign.cpiMicro),
           budgetMicro: Number(campaign.dailyBudgetMicro),
@@ -462,13 +478,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
       id: row.id,
       title: row.headline ?? "Ad impression",
       kind: "ad",
-      status: eventStatus(
-        row.earned,
-        row.status,
-        row.reasons ?? [],
-        row.visibleMs,
-        row.durationSec,
-      ),
+      status: viewOutcome(row.earned, row.status, row.reasons ?? []),
       watchedSeconds: Math.round(row.visibleMs / 100) / 10,
       requiredSeconds: row.durationSec,
       amountMicro: Number(row.earnedMicro),
@@ -498,6 +508,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
 
     const state: ExperienceState = {
       profile,
+      activity: buildActivity(dailyRows, hourlyRows),
       insights: insightItems,
       submissions,
       campaigns: [],
@@ -649,7 +660,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post("/me/insights/submit", async (req, reply) => {
     const auth = requireUser(req, reply, ctx.env.JWT_SECRET);
     if (!auth?.userId) return;
-    if (!rateLimit(req, reply, "insight_submit_user", 5, 86_400_000, auth.userId)) return;
+    if (!(await rateLimit(req, reply, "insight_submit_user", 5, 86_400_000, auth.userId))) return;
     const body = insightSubmissionSchema.parse(req.body);
     const categoryId = interestIdFor(body.topic) ?? "tech.ai";
     const [user] = await ctx.db.select().from(users).where(eq(users.id, auth.userId)).limit(1);
@@ -697,7 +708,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
     const auth = requireUser(req, reply, ctx.env.JWT_SECRET);
     if (!auth?.userId) return;
     const body = z
-      .object({ method: z.enum(["paypal", "stripe_connect", "wise", "usdc", "usdt"]) })
+      .object({ method: z.enum(PAYOUT_METHODS) })
       .parse(req.body);
     await ctx.db
       .update(users)
@@ -714,7 +725,16 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
 
     let display: string;
     let normalized: string;
-    if (isDigitalWallet(method)) {
+    if (isNepalWalletMethod(method)) {
+      // eSewa and Khalti wallets are keyed by the holder's mobile number. One
+      // canonical form, so "+977-98..." and "98..." count as the same wallet
+      // for the address-uniqueness check.
+      if (!body.address) return reply.code(400).send({ error: "address_required" });
+      const walletId = normalizeNepalWalletId(body.address);
+      if (!walletId) return reply.code(400).send({ error: "invalid_wallet_id" });
+      display = walletId;
+      normalized = walletId;
+    } else if (isDigitalWallet(method)) {
       if (!body.address) return reply.code(400).send({ error: "address_required" });
       display = body.address;
       normalized = body.address.trim().toLowerCase();
@@ -760,16 +780,7 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
 
   /* ------------------------------- advertiser ---------------------------- */
   const advertiserCampaignSchema = campaignInputSchema.extend({
-    variants: z
-      .array(
-        z.object({
-          headline: z.string().trim().min(1),
-          description: z.string().trim().min(1),
-          cta: z.string().trim().min(1),
-        }),
-      )
-      .max(MAX_CAMPAIGN_VARIANTS - 1)
-      .optional(),
+    variants: campaignVariantsInputSchema.optional(),
     status: z.enum(["draft", "pending"]).optional(),
   });
 
@@ -810,21 +821,42 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
     );
     // Editing creative always sends it back to the draft queue: Laya advises,
     // the operator makes the final call before it can serve again.
+    //
+    // A variant whose copy is unchanged keeps its row, id and verdict, so its
+    // impressions stay attributed to it; it is only relabelled by position
+    // (removing B makes C the new B). Only new or changed copy is moderated.
     const variants = body.variants ?? [];
+    const currentVariants = await ctx.db
+      .select()
+      .from(campaignVariants)
+      .where(eq(campaignVariants.campaignId, id));
+    const unclaimed = [...currentVariants];
+    const plan = variants.map((variant) => {
+      const at = unclaimed.findIndex(
+        (row) =>
+          row.headline === variant.headline &&
+          row.bodyText === variant.description &&
+          row.ctaText === variant.cta,
+      );
+      const kept = at === -1 ? undefined : unclaimed.splice(at, 1)[0];
+      return { variant, kept };
+    });
     const variantVerdicts = await Promise.all(
-      variants.map((variant) =>
-        moderateCampaign(
-          {
-            headline: variant.headline,
-            bodyText: variant.description,
-            ctaText: variant.cta,
-            targetUrl: body.targetUrl,
-            advertiserAgeDays: 30,
-            advertiserRejectedCount: 0,
-            advertiserApprovedCount: 0,
-          },
-          layaCfg,
-        ).then((verdict) => ({ variant, verdict })),
+      plan.map(({ variant, kept }) =>
+        kept
+          ? Promise.resolve({ variant, kept, verdict: null })
+          : moderateCampaign(
+              {
+                headline: variant.headline,
+                bodyText: variant.description,
+                ctaText: variant.cta,
+                targetUrl: body.targetUrl,
+                advertiserAgeDays: 30,
+                advertiserRejectedCount: 0,
+                advertiserApprovedCount: 0,
+              },
+              layaCfg,
+            ).then((verdict) => ({ variant, kept, verdict })),
       ),
     );
 
@@ -837,6 +869,9 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
           bodyText: body.bodyText,
           ctaText: body.ctaText,
           targetUrl: body.targetUrl,
+          // Omitted keeps the current logo; null clears it. A new logo also
+          // sends the campaign back to review, since Laya cannot see images.
+          logoDataUrl: body.logoDataUrl === undefined ? existing.logoDataUrl : body.logoDataUrl,
           dailyBudgetMicro: BigInt(body.dailyBudgetMicro),
           cpiMicro: BigInt(body.cpiMicro),
           durationSec,
@@ -859,15 +894,31 @@ export async function experienceRoutes(app: FastifyInstance, ctx: AppContext) {
         .returning();
       if (!updated) return null;
 
-      // Variants are replaced wholesale and each one is re-moderated. Budget
-      // and bid stay on the campaign, so variants never overspend.
-      await tx.delete(campaignVariants).where(eq(campaignVariants.campaignId, id));
+      // Budget and bid stay on the campaign, so variants never overspend. A
+      // removed variant's row goes; its impressions keep their ledger entries
+      // and lose only the variant link (ON DELETE SET NULL).
+      if (unclaimed.length > 0) {
+        await tx.delete(campaignVariants).where(
+          inArray(
+            campaignVariants.id,
+            unclaimed.map((row) => row.id),
+          ),
+        );
+      }
       for (let index = 0; index < variantVerdicts.length; index++) {
         const entry = variantVerdicts[index];
         if (!entry) continue;
+        const label = String.fromCharCode(66 + index);
+        if (entry.kept) {
+          if (entry.kept.label !== label) {
+            await tx.update(campaignVariants).set({ label }).where(eq(campaignVariants.id, entry.kept.id));
+          }
+          continue;
+        }
+        if (!entry.verdict) continue;
         await tx.insert(campaignVariants).values({
           campaignId: id,
-          label: String.fromCharCode(66 + index),
+          label,
           headline: entry.variant.headline,
           bodyText: entry.variant.description,
           ctaText: entry.variant.cta,

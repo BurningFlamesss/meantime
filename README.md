@@ -61,8 +61,8 @@ pnpm smoke   # API checks: auth, moderation, 55% payout, referrals, reviewer
 ```
 
 It registers throwaway accounts, so point it at a dev database only. The
-script loads `apps/api/.env`, so a configured `ADMIN_API_KEY` exercises the
-reviewer queue and its campaign, task, and payout decisions too. An
+script loads `apps/api/.env`, so a configured `ADMIN_API_KEY` (the first one,
+when the list has several) exercises the reviewer queue and its campaign, task, and payout decisions too. An
 environment limit — such as the register rate limit after several runs in ten
 minutes — is reported as `SKIP`, not as a pass.
 
@@ -218,16 +218,25 @@ the model — and if Laya is slow or unreachable, the service fails safe to
 **"needs_review"**, never to auto-approve. A Laya outage can never push bad
 content live.
 
-Manual review lives at `/admin` in the web app. Set `ADMIN_API_KEY` on the API
+Manual review lives in the web app's admin console, at the root of its own
+host: `admin.meantime.tech` in production (see `infra/Caddyfile`) and
+`admin.localhost:3000` on the dev server. Set `ADMIN_API_KEY` on the API
 and enter it in the page; the queue covers campaigns, A/B variants, task proofs,
-and `auditing`/`frozen` payouts. Reviewer decisions are recorded in
-`fraud_logs`. Auth, ad, telemetry, task, payout, and reviewer endpoints are
+and `auditing`/`frozen` payouts. Both `ADMIN_API_KEY` and `REVIEW_API_KEY` take
+comma-separated keys, one per person. Reviewer keys moderate content only;
+funds, payouts, merch, milestones and the ledger need an admin key. Every key
+also needs its own authenticator app: the console signs in with key + 6-digit
+code and holds an 8-hour session, never the key. Members and advertisers can
+turn on the same two-step sign-in in their settings. Reviewer
+decisions are recorded in `fraud_logs` with the role and a fingerprint of the
+key that made them. Auth, ad, telemetry, task, payout, and reviewer endpoints are
 rate-limited, and refresh sessions rotate on every use.
 
 ## Geo targeting & analytics
 
 The server resolves each request's IP to a coarse geo cluster (e.g.
-`NA-EAST`, `EU-WEST`) in memory and discards the IP — impressions and click
+`NA-EAST`, `EU-WEST`) in memory, against the offline DB-IP Lite databases
+(`pnpm geoip:update`; no lookup service ever sees an IP), and discards the IP — impressions and click
 events store only the cluster label. Advertisers target campaigns by cluster
 and see a per-cluster breakdown (unique users, views, verified views,
 intentional hovers, clicks, average retention). **The raw IP is never persisted

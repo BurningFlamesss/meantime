@@ -7,35 +7,28 @@ import {
   BookOpen,
   Check,
 } from "lucide-react";
+import { CONTENT_MODE_COPY, DISPLAY_MODE_COPY } from "@meantime/shared/pill";
 import type { ChatSettings } from "./useChatFlow";
 
 type Mode = "ads" | "insights";
 type Placement = ChatSettings["placement"];
 type DisplayMode = ChatSettings["display_mode"];
 
-const MODES: [Mode, string, typeof Zap][] = [
-  ["ads", "Ads + insights", Zap],
-  ["insights", "Insights only", BookOpen],
+// Labels and descriptions come from @meantime/shared/pill so this preview,
+// the real popup and the extension depiction page say the same thing.
+const MODES: [Mode, typeof Zap][] = [
+  ["ads", Zap],
+  ["insights", BookOpen],
 ];
 
 const PLACEMENTS: [Placement, string, typeof AlignStartVertical][] = [
-  ["thinking_indicator", "Under prompt", AlignStartVertical],
-  ["above_composer", "Above composer", PanelBottom],
+  ["thinking_indicator", "Thinking bubble", AlignStartVertical],
+  ["above_composer", "Above prompt box", PanelBottom],
 ];
 
-const DISPLAY_MODES: [DisplayMode, string, typeof Hourglass, string][] = [
-  [
-    "wait_time_only",
-    "Wait only",
-    Hourglass,
-    "Ends when the AI responds. A shorter wait than the campaign duration earns no payout.",
-  ],
-  [
-    "persist_until_5s",
-    "Guaranteed view",
-    ShieldCheck,
-    "Keeps the ad until the campaign duration, default 5s. Dismissing or hiding the page still cancels eligibility.",
-  ],
+const DISPLAY_MODES: [DisplayMode, typeof Hourglass][] = [
+  ["persist_until_5s", ShieldCheck],
+  ["wait_time_only", Hourglass],
 ];
 
 export function ExtensionControls({
@@ -52,10 +45,11 @@ export function ExtensionControls({
   return (
     <div className="extension-visual-controls">
       <div className="control-group">
-        <span className="control-label">CONTENT</span>
+        <span className="control-label">WHILE YOU WAIT</span>
         <div className="content-mode-tiles">
-          {MODES.map(([mode, label, Icon]) => (
+          {MODES.map(([mode, Icon]) => (
             <button
+              title={CONTENT_MODE_COPY[mode].description}
               data-testid={`${id}-mode-${mode}`}
               key={mode}
               disabled={disabled}
@@ -63,11 +57,34 @@ export function ExtensionControls({
               onClick={() => onChange({ mode })}
             >
               <Icon size={14} />
-              {label}
+              {CONTENT_MODE_COPY[mode].label}
             </button>
           ))}
         </div>
       </div>
+      {settings.mode === "ads" && (
+        <div className="control-group">
+          <span className="control-label">KEEP THE AD</span>
+          <div className="display-mode-tiles">
+            {DISPLAY_MODES.map(([display_mode, Icon]) => (
+              <button
+                title={DISPLAY_MODE_COPY[display_mode].description}
+                key={display_mode}
+                data-testid={`${id}-display-${display_mode}`}
+                disabled={disabled}
+                className={
+                  settings.display_mode === display_mode ? "selected" : ""
+                }
+                onClick={() => onChange({ display_mode })}
+              >
+                <Icon size={16} />
+                <span>{DISPLAY_MODE_COPY[display_mode].label}</span>
+                {settings.display_mode === display_mode && <Check size={12} />}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="control-group">
         <span className="control-label">PLACEMENT</span>
         <div className="placement-tiles">
@@ -88,25 +105,6 @@ export function ExtensionControls({
                 <Icon size={12} />
                 {label}
               </span>
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="control-group">
-        <span className="control-label">DISPLAY MODE</span>
-        <div className="display-mode-tiles">
-          {DISPLAY_MODES.map(([display_mode, label, Icon, title]) => (
-            <button
-              title={title}
-              key={display_mode}
-              data-testid={`${id}-display-${display_mode}`}
-              disabled={disabled}
-              className={settings.display_mode === display_mode ? "selected" : ""}
-              onClick={() => onChange({ display_mode })}
-            >
-              <Icon size={16} />
-              <span>{label}</span>
-              {settings.display_mode === display_mode && <Check size={12} />}
             </button>
           ))}
         </div>

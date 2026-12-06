@@ -9,18 +9,18 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from "recharts";
+import { INTEREST_CATEGORIES } from "@meantime/shared";
 import { useStore } from "../store";
-
-const SPARK_DEFAULTS = [12, 18, 15, 27, 22, 32, 43, 38, 52, 62, 58, 74];
+import { chartTooltip } from "./chart-tooltip";
 
 export function Sparkline({
   color = "#10b981",
   id = "spark",
-  values = SPARK_DEFAULTS,
+  values,
 }: {
   color?: string;
   id?: string;
-  values?: number[];
+  values: number[];
 }) {
   return (
     <div className="sparkline" data-testid={id}>
@@ -45,8 +45,29 @@ export function Sparkline({
   );
 }
 
-export function Heatmap({ id = "activity", variant = 0 }: { id?: string; variant?: number }) {
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function levelFor(count: number, max: number): number {
+  if (count <= 0 || max <= 0) return 0;
+  return Math.max(1, Math.min(4, Math.ceil((count / max) * 4)));
+}
+
+/**
+ * Weekday × hour grid (UTC, Monday first). Pass `values` (168 counts) for real
+ * data. Without it the grid draws an illustrative pattern, which only the
+ * advertiser example mode uses, and it is labelled as an example there.
+ */
+export function Heatmap({
+  id = "activity",
+  variant = 0,
+  values,
+}: {
+  id?: string;
+  variant?: number;
+  values?: number[];
+}) {
   const advertising = id === "ad-hours";
+  const max = values ? Math.max(0, ...values) : 0;
   return (
     <div className="heatmap-container" data-testid={`${id}-heatmap`}>
       <div className="heatmap-hours">
@@ -58,13 +79,26 @@ export function Heatmap({ id = "activity", variant = 0 }: { id?: string; variant
       </div>
       <div className="heatmap-body">
         <div className="heatmap-days">
-          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+          {DAYS.map((d) => (
             <span key={d}>{d}</span>
           ))}
         </div>
         <div className="heatmap-grid">
           {Array.from({ length: 168 }, (_, i) => {
             const hour = i % 24;
+            const when = `${DAYS[Math.floor(i / 24)] ?? ""} ${String(hour).padStart(2, "0")}:00 UTC`;
+            if (values) {
+              const count = values[i] ?? 0;
+              return (
+                <div
+                  key={i}
+                  tabIndex={0}
+                  data-testid={`${id}-cell-${i}`}
+                  className={`heat-cell heat-${levelFor(count, max)}`}
+                  title={`${count} verified ${count === 1 ? "view" : "views"} · ${when}`}
+                />
+              );
+            }
             const level = (i * 13 + hour * 7 + variant) % 5;
             const views = level * 7 + (i % 3);
             const exhausted = advertising && hour > 20 + (i % 2);
@@ -76,8 +110,8 @@ export function Heatmap({ id = "activity", variant = 0 }: { id?: string; variant
                 className={`heat-cell ${exhausted ? "heat-exhausted" : `heat-${level}`}`}
                 title={
                   exhausted
-                    ? `Budget exhausted · 0 verified views · ${String(hour).padStart(2, "0")}:00 UTC`
-                    : `${views} Verified Views · $${(views * 0.011).toFixed(2)} earned · ${String(hour).padStart(2, "0")}:00 UTC`
+                    ? `Example · budget exhausted · ${when}`
+                    : `Example · ${views} verified views · ${when}`
                 }
               />
             );
@@ -85,7 +119,7 @@ export function Heatmap({ id = "activity", variant = 0 }: { id?: string; variant
         </div>
       </div>
       <div className="heatmap-footer">
-        <span>{advertising ? "UTC · Amber = budget spent" : "UTC"}</span>
+        <span>{advertising && !values ? "UTC · Amber = budget spent" : "UTC"}</span>
         <div>
           Less
           {[0, 1, 2, 3, 4].map((l) => (
@@ -98,11 +132,23 @@ export function Heatmap({ id = "activity", variant = 0 }: { id?: string; variant
   );
 }
 
+/** Valid category labels shown on the Declared tab before a user picks any. */
+export const SUGGESTED_INTERESTS = [
+  "tech.ai",
+  "tech.programming",
+  "tech.hardware",
+  "tech.security",
+  "science.space",
+  "business.finance",
+].map((id) => INTEREST_CATEGORIES.find((c) => c.id === id)?.label ?? id);
+
 export function InterestRadar() {
   const { state } = useStore();
   const p = state?.profile;
   const discoveredLabels = Object.keys(p?.discovered ?? {});
-  const learningLabels = [...new Set(["AI / ML", "Programming", "Hardware", "Cybersecurity", "Science", "Finance", ...discoveredLabels])];
+  const learningLabels = [
+    ...new Set([...(p?.interests ?? []), ...discoveredLabels, ...SUGGESTED_INTERESTS]),
+  ].slice(0, 8);
   const data = learningLabels.map((topic) => ({
     topic,
     Declared: p?.interests.includes(topic) ? 80 : 0,
@@ -112,19 +158,12 @@ export function InterestRadar() {
     <div className="interest-radar" data-testid="interest-radar">
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <RadarChart data={data} outerRadius="65%">
-          <PolarGrid stroke="#2b2b33" />
-          <PolarAngleAxis dataKey="topic" tick={{ fill: "#a1a1aa", fontSize: 10 }} />
+          <PolarGrid stroke="var(--chart-track)" />
+          <PolarAngleAxis dataKey="topic" tick={{ fill: "var(--chart-label)", fontSize: 11 }} />
           <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
           <Radar name="Declared" dataKey="Declared" stroke="#10b981" fill="#10b981" fillOpacity={0.17} />
           <Radar name="Discovered" dataKey="Discovered" stroke="#22d3ee" fill="#22d3ee" fillOpacity={0.08} />
-          <Tooltip
-            contentStyle={{
-              background: "#18181e",
-              border: "1px solid #303039",
-              borderRadius: 6,
-              fontSize: 12,
-            }}
-          />
+          <Tooltip {...chartTooltip} />
         </RadarChart>
       </ResponsiveContainer>
     </div>

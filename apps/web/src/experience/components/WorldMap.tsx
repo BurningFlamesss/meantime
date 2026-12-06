@@ -39,7 +39,7 @@ const PixelLayer = memo(function PixelLayer({
             cx={x}
             cy={y}
             r=".34"
-            fill={hasActivity ? colors[(c + Math.floor(v / 10)) % colors.length] : "#343c3c"}
+            fill={hasActivity ? colors[(c + Math.floor(v / 10)) % colors.length] : "var(--map-empty)"}
             opacity={dim ? 0.075 : hasActivity ? 0.8 : 0.22}
             stroke="transparent"
             strokeWidth=".9"
@@ -262,7 +262,7 @@ export function WorldMap({
                   cy={hover.point[1]}
                   r="1.3"
                   fill="none"
-                  stroke="#d7fff0"
+                  stroke="var(--map-focus)"
                   strokeWidth=".2"
                   pointerEvents="none"
                 />

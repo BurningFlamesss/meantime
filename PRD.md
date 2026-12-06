@@ -10,7 +10,7 @@
 
 ## 1. Summary
 
-MeanTime is a text-only micro-advertising product for the moment a user is
+MeanTime is a text-first micro-advertising product for the moment a user is
 already waiting on an AI assistant. When a user submits a prompt to ChatGPT,
 Gemini, Claude, Grok, or DeepSeek, the browser extension shows one small,
 clearly labelled line of sponsored text in the gap before the answer begins.
@@ -55,7 +55,8 @@ only for verified human attention.
 MeanTime should feel like a quiet utility, not an ad network:
 
 - One ad at a time, never a feed.
-- Text only; no images, video, audio, pop-ups, or layout shift.
+- Text ads with, at most, a small static brand logo; no other images, video,
+  audio, pop-ups, or layout shift.
 - Instantly dismissible and easy to pause.
 - Transparent: every impression is visible in the user's own log.
 - Privacy-preserving: no prompt content, no raw IP storage, no browsing history.
@@ -114,11 +115,11 @@ MeanTime should feel like a quiet utility, not an ad network:
 |---|---|
 | **Wait time only** | Ads appear only after a prompt is submitted and before/while the answer arrives. Never on page load or while browsing. |
 | **One at a time** | A single active ad per tab. No stacking, carousels, or takeovers. |
-| **Text only** | Headline, one short body line, CTA, and controls. No media. |
-| **User agency** | Dismiss, snooze 10/15/60 minutes, pause indefinitely, choose placement and display mode. |
+| **Text first** | Headline, one short body line, CTA, and controls, with an optional static brand logo (PNG/JPEG/WebP, ≤24 KB, 128px, no SVG). Without a logo the pill shows the link's first letter. No other media. |
+| **User agency** | Close any ad (unpaid), pause for 5/10/15/60 minutes, until the browser restarts, or until turned back on; choose placement, display mode, content mode, and which sites show anything. |
 | **Transparency** | Every impression, duration, eligibility decision, and earning appears in the user's log. |
 | **Privacy by design** | Never read prompt text. Hash IPs for equality checks; store only coarse geo clusters. |
-| **Pay for proof** | Payout requires 5,000 ms of cumulative active viewport time, a valid single-use lease, and credible human signals. |
+| **Pay for proof** | Payout requires the campaign's required view time (2–15 s, default 5 s) of cumulative active viewport time, a valid single-use lease, and credible human signals. |
 | **Fail safe** | If moderation is unavailable, content goes to review — never auto-approved. If the API is down, the extension uses its local cache or stays silent. |
 | **No dark patterns** | No fake urgency, no hidden close button, no confusing opt-in, no forced watch. |
 
@@ -136,8 +137,12 @@ MeanTime should feel like a quiet utility, not an ad network:
    prompt box, in a closed Shadow DOM, with dismiss/pause controls.
 5. The viewport timer accrues only while the ad is at least 75% visible, the
    page is visible, and the window is focused.
-6. At 5,000 ms cumulative, the ad fades out. In `wait_time_only` mode it
-   disappears the moment the AI starts streaming. In either mode, an active
+6. At the campaign's required view time (5 s unless the advertiser chose 2–15
+   s), the ad fades out. In `persist_until_5s` ("Until
+   the ad finishes", the default) it stays after the answer starts until it
+   has earned. In `wait_time_only` ("Only while thinking") it closes on the
+   first output token and is paid only if the required time was already met.
+   Closing an ad with × is always allowed and never paid. In either mode, an active
    hover keeps the ad (and its hover clock) alive until the pointer leaves, so
    a reader is never interrupted; that extra hover time is reported as a
    campaign metric.
@@ -150,11 +155,32 @@ MeanTime should feel like a quiet utility, not an ad network:
 
 ### 6.2 Advertiser launches a campaign
 
-1. Advertiser creates an account and funds a balance (deposit flow is not yet
-   implemented end-to-end).
+1. Advertiser creates an account; building a campaign and getting it reviewed
+   costs nothing. **Payment comes after approval**: an approved campaign is
+   `active` but shown as "Approved · pay to go live", and it only serves while
+   the balance, less views already leased, covers its bid. The studio's funds
+   form (opened from the approval notification or "Pay to go live", pre-tied
+   to that campaign) takes an amount between $10 and $100,000 (typed, or a
+   quick pick) and a payment method, then issues a reference code
+   (`MT-XXXXXXXX`). Three rails, each shown only when the operator configured
+   it:
+   - **Card (Stripe Checkout).** The advertiser pays on Stripe's hosted page;
+     only Stripe's signed webhook credits the balance, so the campaign goes
+     live within seconds with no admin step. An optional processing fee is a
+     separate checkout line and is not credited.
+   - **Nepal QR.** A static eSewa / Khalti / Fonepay QR. The rupee amount is
+     fixed when the request opens (`NPR_PER_USD`); the advertiser pays, puts
+     the reference in the remarks and presses "I've paid"; an admin matches
+     it against the wallet statement and credits it.
+   - **Bank transfer.** The advertiser quotes the reference in the memo; an
+     admin credits the balance once the money has arrived, recording the
+     bank's receipt reference.
 2. Advertiser writes a headline (≤70 chars), body (≤140), CTA (≤24), target URL,
-   daily budget, view duration (2s–15s, default 5s), bid per verified view (minimum
-   $0.002/s, e.g. $0.010 for 5s), platforms, and optional geo clusters.
+   an optional logo (re-encoded in the browser to a 128px square; the API
+   re-checks type, size and magic bytes), a daily cap and an optional total
+   cap (no minimum spend: only verified views are charged), view duration (2s–15s, default 5s), bid per 1,000 verified views
+   (CPM; presets $2.00 / $2.50 / $5.00; minimum $0.20 CPM per second, i.e. $1.00 CPM or $0.001 per view at 5s;
+   settled per view in micro-dollars), platforms, and optional geo clusters.
    Users can configure their maximum acceptable ad duration (2s–15s, default 15s).
 3. Deterministic policy checks run first (blocked terms, malformed URL,
    suspicious TLDs, character repetition).
@@ -168,8 +194,16 @@ MeanTime should feel like a quiet utility, not an ad network:
 6. The advertiser sees views, verified views, completion rate, intentional
    hovers, hover rate (intentional hovers ÷ views), clicks, CTR, spend, and a
    per-geo-cluster breakdown.
-7. Up to two additional creative variants (B, C) can be submitted; each is
-   moderated independently and shares the campaign budget and bid.
+7. Up to two additional creative variants (B, C) can be added or removed;
+   each is moderated independently and shares the campaign budget and bid.
+8. The studio shows a weekly forecast as a range of verified views with the
+   arithmetic written out (daily cap × 7, limited by the total cap, at the
+   bid; the low end assumes a quarter of that spend). It never shows a single
+   figure that reads as a promise, and sample figures appear only in
+   development.
+9. On a live campaign, bid and cap changes and removing a variant take effect
+   without re-review, from the studio or the analytics page's quick-edit
+   panel; copy, link and logo changes go back to review.
 
 ### 6.3 Referral
 
@@ -177,11 +211,16 @@ MeanTime should feel like a quiet utility, not an ad network:
 2. A new user signs up with the code.
 3. The referral is rejected if the new account shares a device fingerprint or
    salted IP hash with the referrer.
-4. The bonus remains `pending` until the referred user earns **$1.00** in
+4. The referred user gets a **$0.50** referred bonus at signup, held pending
+   next to their $0.50 welcome bonus.
+5. Everything remains `pending` until the referred user earns **$5.00** in
    qualifying verified advertising earnings (promotional credits, referral
    bonuses, social-task rewards, and withdrawals do not count).
-5. When the threshold is crossed, the referrer receives **$0.50** from the
-   platform's promotional liability account and the referral is marked paid.
+6. When the threshold is crossed, the referred user's starter bonuses unlock
+   and the referrer receives a tiered bonus from the platform's promotional
+   liability account: **$0.50** for their first paid referral, **$0.40** for
+   the second, **$0.30** for the third and **$0.20** for each one after that.
+   The referral is marked paid.
 
 ### 6.4 Social task
 
@@ -194,6 +233,14 @@ MeanTime should feel like a quiet utility, not an ad network:
    submission waits for an admin, and the reward is paid only on approval.
    Because the screenshot is text-unverified, the admin checks the proof image
    before deciding. Rejected proofs earn nothing.
+5. Task rewards count toward the balance and the payout minimum, but not
+   toward reward milestones or the $5.00 starter-bonus vest point: only ad
+   earnings carry advertiser spend to fund those.
+
+**Planned: brand tasks.** Brands will set their own tasks, fund the reward in
+advance like a campaign, and the payout splits like ad revenue: 55% to the
+user, 45% to the platform. They will go through the same moderation as ads.
+Not built yet; the docs page `earning/tasks` describes them as planned.
 
 ### 6.5 Payout
 
@@ -207,9 +254,13 @@ MeanTime should feel like a quiet utility, not an ad network:
    payout.
 5. An admin approves or rejects every non-frozen request. Approval releases it
    for settlement; rejection refunds the debit.
-6. The ledger debits the user and unlocks any pending welcome bonus.
-7. A payment processor integration is required to actually settle funds; it is
-   not yet implemented.
+6. The ledger debits the user. Pending starter bonuses are not part of a
+   payout; they unlock separately at $5.00 of verified ad earnings (§14.4).
+7. Destinations are a bank account, a digital wallet (PayPal), or a Nepali
+   eSewa / Khalti wallet keyed by its 10-digit mobile number. The ledger stays
+   in USD; for eSewa / Khalti the admin queue shows the rupee amount to send
+   at `NPR_PER_USD`. An admin sends every payout by hand and marks it paid;
+   there is no automated payout processor.
 
 ---
 
@@ -225,8 +276,10 @@ MeanTime should feel like a quiet utility, not an ad network:
 | EXT-04 | Cache at most 25 ads; prefetch in batches of 15; drop expired, malformed, and duplicate leases on read so stale entries never inflate the cache or block the low-water refill. | P0 |
 | EXT-05 | Deduplicate locally by lease id using lease expiry, per-day cap, and cooldown metadata without network calls. | P0 |
 | EXT-06 | Render the ad in a closed Shadow DOM beneath the prompt, without layout shift. | P0 |
-| EXT-07 | Provide dismiss, snooze (10/15/60 min), and pause-indefinitely controls. | P0 |
+| EXT-07 | Provide an unpaid close, and one shared pause list (5/10/15/60 min, until the browser restarts, until turned back on) in the pill menu, the popup, and the web previews. | P0 |
 | EXT-08 | Offer `wait_time_only` and `persist_until_5s` display modes. | P0 |
+| EXT-08a | Offer a content mode: "Ads and insights" (default) or "Insights only", which never requests an ad and earns nothing. | P0 |
+| EXT-08b | Per-site switches for ChatGPT, Claude, Gemini, DeepSeek, and Grok in the popup settings; a site switched off mounts nothing. | P0 |
 | EXT-09 | Offer exactly two placements: `thinking_indicator` ("In the thinking bubble") and `above_composer` ("Above prompt box"). | P0 |
 | EXT-10 | Accrue viewport time only when ≥75% visible, page visible, and window focused. | P0 |
 | EXT-11 | Show a bottom-edge view-progress bar that fills from 0% to 100% as active view time accrues; do not add a separate earned badge. | P1 |
@@ -247,17 +300,19 @@ MeanTime should feel like a quiet utility, not an ad network:
 | API-01 | Issue HMAC-SHA256 signed, single-use, 12-hour ad leases. | P0 |
 | API-02 | Enforce one lease use via Redis `SET NX` with a database fallback. | P0 |
 | API-03 | Validate user identity and lease ownership on every telemetry event. | P0 |
-| API-04 | Reject impressions below 5,000 ms cumulative visible time. | P0 |
+| API-04 | Reject impressions below the lease's required view time (2–15 s, default 5 s) of cumulative visible time. | P0 |
 | API-05 | Require credible proof-of-human-interaction signals. | P0 |
 | API-06 | Analyse inter-prompt coefficient of variation and viewport-duration clustering. | P0 |
 | API-07 | Apply pacing tiers (≤12/hour full, 13–25 throttled, >25 silent cap). | P0 |
 | API-08 | Credit 55% of the bid to the user and 45% to platform revenue via a balanced ledger. | P0 |
 | API-09 | Compute a composite trust score before withdrawals. | P0 |
 | API-10 | Log fraud signals with severity, rule, and structured detail. | P0 |
-| API-11 | Resolve IPs to coarse geo clusters in memory and discard the raw IP. | P0 |
+| API-11 | Resolve IPs to coarse geo clusters in memory, from an offline database (DB-IP Lite), and discard the raw IP. No IP is sent to a lookup service. | P0 |
 | API-12 | Serve `/health` for orchestration liveness. | P0 |
 | API-13 | Rate-limit auth, prefetch, telemetry, and payout endpoints; return `Retry-After` and `x-ratelimit-*` headers so clients can back off naturally. | P1 |
 | API-14 | Refresh-token rotation and session revocation. | P1 |
+| API-15 | Optional two-step sign-in (TOTP authenticator app, 10 single-use recovery codes) for members and advertisers; an email notice when it is turned on or off. | P1 — implemented |
+| API-16 | Operator console sign-in needs the operator key plus that key's TOTP code, and opens a revocable 8-hour server-side session. An admin can reset a lost authenticator; every reset is audited. | P0 — implemented |
 
 ### 7.3 Web app
 
@@ -265,16 +320,39 @@ MeanTime should feel like a quiet utility, not an ad network:
 |---|---|---|
 | WEB-01 | Landing page explaining the value proposition. | P0 |
 | WEB-02 | Earnings dashboard with available, pending, lifetime, and threshold progress. | P0 |
-| WEB-03 | Transparency log of impressions with platform, ad, view time, status, earning. | P0 |
+| WEB-03 | Transparency log of impressions with platform, ad, view time, status, earning. A view that did not pay shows a plain-language reason (too short, no activity, no reply, expired, duplicate, campaign ended, under review, reversed); fraud rule names are never shown. | P0 |
 | WEB-04 | Task center with submission form, screenshot upload, and task history. | P0 |
 | WEB-05 | Referral page with copyable link and pending/paid/earned stats. | P0 |
 | WEB-06 | Withdrawal portal with method, destination, threshold gating, and trust result. | P0 |
-| WEB-07 | Advertiser portal for campaign creation, moderation feedback, analytics, geo breakdown, and A/B variants. | P0 |
+| WEB-07 | Advertiser portal for campaign creation, moderation feedback, analytics, geo breakdown, and A/B variants. Analytics include "Filtered, not charged": views that were not billed, counted by the same coarse reasons members see. | P0 |
 | WEB-08 | Sign-up / sign-in screens and session handling. | P0 |
 | WEB-09 | Referral landing route `/r/:code` that stores the code for signup. | P1 |
 | WEB-10 | Advertiser authentication screens. | P0 |
 | WEB-11 | Admin/reviewer queue for campaigns, variants, tasks, insights, and payouts where the operator records the final decision. | P1 |
 | WEB-12 | Email verification flow via Nodemailer with `/verify-email` screen and banner. | P1 |
+| WEB-13 | Password reset by email: `/forgot-password` asks for an address and always gives the same answer; `/reset-password?token=` sets a new password from a single-use, 30-minute link. | P1 |
+| WEB-14 | `/extension` works signed out: the full chat, pill and popup preview with local-only settings, a visible "previewing as a guest" note, and no saving or earning. | P1 |
+| WEB-15 | Accessibility baseline: skip link, focus moved to `main` on navigation, a distinct `<title>` per route, accessible names (`aria-label` and `title`) on every icon-only control, decorative icons hidden from assistive tech, and reduced motion respected. | P1 |
+| WEB-17 | Navbar has a visitor variant and a member variant. Visitors see Insights, Reward path, Extension and Simulator, plus "For brands", "Sign in" and "Get started" CTAs; every page in it works signed out without saving or earning. Members see their personal or advertiser workspace links, balance and profile menu. | P0 |
+| WEB-18 | Development and production modes for web, extension and API. Production shows no sample data, dev badges, placeholder earnings, or admin shortcuts; development keeps them for testing. | P0 |
+| WEB-19 | Public documentation site at `docs.meantime.tech`, linked from the navbar, profile menu and footer. | P1 |
+| WEB-27 | Light and dark colour modes: a navbar toggle on every shell, the stored choice or the system setting otherwise, no flash of the wrong mode on load. | P1 |
+| WEB-28 | The admin console is served from `admin.meantime.tech` as its own workspace: section links (review keys see only content sections), a countdown, Lock and a link back to the site. An entered key lasts one 8-hour session, and while it is open the main site's workspace menu offers "Admin console"; otherwise the site never links to it. The console is the admin host's root (`admin.meantime.tech/`), and the main site's `/admin` redirects there. | P1 |
+| WEB-20 | One ad pill everywhere: the landing page, `/extension`, `/simulator`, the advertiser studio, the admin queue and the auth aside all render the shared `mt-*` markup at full container width, with the advertiser's logo or a monogram tile. | P0 |
+| WEB-21 | A finished demo view ends with a small toast at the chat container's edge ("Ad view complete · counts as one view"), never a full "you earned" section. The real extension shows no such message. | P0 |
+| WEB-22 | Demo chats answer the three starter prompts with fixed, pinned replies and any other prompt with one generic reply. Each AI host choice changes only the chat's colour scheme. | P1 |
+| WEB-23 | `/simulator` is a test lab: scenario presets (full view, answer first, persisting ad, above the composer, insight, paused, host off, unpinned prompt), a custom ad with logo and view length, answer-speed control, pill theme, campaign and variant pickers for advertisers, and a run log that compares each outcome with the expected one. | P1 |
+| WEB-24 | In-app notifications replace transactional email: a navbar bell for members and advertisers lists status changes (funds credited / not received, campaign approved / live / rejected, payout approved / paid / rejected, task and reward decisions) with an unread count and deep links. Email is kept only for address verification and password reset. | P0 |
+| WEB-25 | The advertiser funds form reads as four numbered steps (Amount, with a typed field, quick picks and the views it buys; How to pay, with what each rail asks and how long the credit takes; Pay; Status), explains what the `MT-` reference is and where to put it, and can be tied to the approved campaign it will put live. Each request shows a status timeline, and a rejected one shows the reviewer's reason, which is required. | P0 |
+| WEB-29 | Every range slider has − and + buttons that step it, repeat while held, and clamp to the range. | P1 |
+| WEB-31 | Money and count sliders also take a typed exact figure ("$1,250" works), which may go past the slider's ends within the field's limits. Shift with − / + or ↑ / ↓ moves ten steps. The studio total cap is a typed field whose − / + move by one day's cap. | P1 |
+| WEB-32 | Funds references, payer references and payout destinations have a copy button that confirms in place and to screen readers. The audited merch address reveal has none. | P2 |
+| WEB-33 | The studio keeps an unsaved new campaign as a browser draft (restored with a Discard action, removed on save or sign-out), asks before throwing away edits when switching or starting a campaign, and warns before leaving with unsaved edits to a saved campaign. | P1 |
+| WEB-34 | The analytics page reopens on the campaign last viewed in this browser, unless a link names one. | P2 |
+| WEB-30 | The advertiser analytics page lets the advertiser pause or resume a campaign and change its bid and caps in place, and links to the studio with that campaign open (`/advertiser?campaign=<id>`) to edit creatives. | P1 |
+| WEB-26 | Reward-path product images ship with the web app (`/rewards/*.webp`, ≤60 KB each) instead of loading from a third-party host. | P1 |
+| WEB-35 | A member profile page (`/profile`, replacing `/security`) gathers the account in one place: a profile photo (PNG, JPEG or WebP cropped to 128px, ≤ 24 KB, never SVG, shown only to its owner) and display name; the email with a Verified / Not verified state and a resend button; the member-since date; each payment source with its saved details, the preferred one marked, and add / edit; the shipping addresses held for physical reward claims, shown as country and claim status only; and two-step sign-in. | P1 |
+| WEB-16 | Keyboard shortcuts that never collide with the browser: `?` lists them, `g` then a letter jumps to a page; no Ctrl/Cmd/Alt chords, no `/` or `'`, nothing fires while typing in a field, menu or dialog. | P2 |
 
 ### 7.4 Moderation
 
@@ -294,7 +372,7 @@ MeanTime should feel like a quiet utility, not an ad network:
 |---|---|---|
 | REF-01 | Generate a stable referral code/link per user. | P0 |
 | REF-02 | Block self-referrals by device fingerprint and salted IP hash. | P0 |
-| REF-03 | Vest the $0.50 bonus only after $1.00 in qualifying verified advertising earnings (ledger source `ad_revenue_share`), with a gross-margin funding floor. | P0 |
+| REF-03 | Vest the starter bonuses ($0.50 welcome, $0.50 referred) and the referrer's tiered bonus ($0.50 / $0.40 / $0.30, then $0.20) only after $5.00 in qualifying verified advertising earnings (ledger source `ad_revenue_share`), with a gross-margin funding floor. | P0 |
 | REF-04 | Show total/pending/paid/earned referral stats. | P0 |
 | REF-05 | Social task reward of $0.10 on approval. | P0 |
 | REF-06 | Presigned screenshot upload with 15-minute expiry. | P0 |
@@ -309,6 +387,8 @@ MeanTime should feel like a quiet utility, not an ad network:
 | PRIV-04 | Keep extension storage small (≤25 ads) and bounded telemetry queue. | P0 |
 | PRIV-05 | Clearly label every ad as an ad. | P0 |
 | PRIV-06 | Publish a retention/deletion policy and account deletion flow. | P1 — **not implemented** |
+| PRIV-07 | Encrypt merch shipping addresses at rest, reveal them only to an operator on an audited action, and delete them after shipping. | P0 — implemented |
+| PRIV-08 | Geolocate IPs offline; never send an IP to a third-party lookup service. Credit the dataset as its licence requires. | P0 — implemented |
 
 ---
 
@@ -377,8 +457,9 @@ MeanTime should feel like a quiet utility, not an ad network:
 - Firefox, Safari, mobile browsers, or a standalone mobile app.
 - Image/video/audio ads.
 - Real-time bidding, auctions, or demand-side integrations.
-- Self-serve advertiser funding and invoicing (deposits are seeded/manual).
-- Automated payout processor integration (PayPal/Stripe/Wise/crypto).
+- Invoicing, refunds through Stripe, and automatic matching of bank or QR
+  payments (card top-ups are self-serve; bank and QR are admin-confirmed).
+- Automated payout processor integration (PayPal/Wise/eSewa/Khalti APIs).
 - Human reviewer UI and admin console.
 - Multi-language support and multi-currency.
 - Native mobile/desktop clients.
@@ -393,7 +474,8 @@ MeanTime should feel like a quiet utility, not an ad network:
 - Coarse geo clusters are sufficient for early advertiser targeting.
 - The local text classifier can moderate ad copy and task links with acceptable
   accuracy; humans handle the middle band and verify proof screenshots.
-- Advertisers will fund campaigns manually until billing is built.
+- Advertisers outside card coverage will pay by bank or Nepal QR, confirmed
+  by an admin.
 
 ### 10.4 Dependencies
 
@@ -403,7 +485,9 @@ MeanTime should feel like a quiet utility, not an ad network:
 - A moderation classifier reachable at `LAYA_ENDPOINT`: open-source Laya,
   served by `laya-serve` over TypeSafe Jev's `POST /v1/systemone`
   (a deterministic offline test double is included for development).
-- A payout processor for actual settlement (not yet integrated).
+- A payout processor for actual settlement. Not integrated by decision: at
+  launch an admin reviews and sends every payout by hand.
+- DB-IP Lite country and ASN databases (CC BY 4.0), refreshed monthly.
 - AI platform DOM selectors, which change without notice.
 
 ---
@@ -417,9 +501,9 @@ MeanTime should feel like a quiet utility, not an ad network:
 | Fraud / bot farms | Advertiser distrust, losses | Signed leases, single-use enforcement, PoHI, cadence, pacing, trust score, payout-address uniqueness. |
 | False fraud positives punish power users | Support load, churn | Pacing throttles instead of bans; trust score reviews context; manual review band; appeals process (planned). |
 | Advertiser bid too low to pay users | Weak earnings | Minimum bid validation, transparency, budget/bid controls, campaign performance feedback. |
-| Moderation outage | Queue backlog or bad content | Fail closed to `needs_review`; deterministic policy can flag clear abuse, but an admin still decides. |
+| Moderation outage | Queue backlog or bad content | Fail closed to `needs_review`; deterministic policy can flag clear abuse, but an admin still decides; three failed classifier calls in a row alert ops (`OPS_ALERT_EMAIL`) so the queue does not fill unnoticed. |
 | Privacy incident | Reputational/legal harm | No prompt text, no raw IP storage, coarse geo only, minimal extension permissions. |
-| Ledger drift | Financial loss | Double-entry postings, derived balances, no mutable balance columns; reconciliation job planned. |
+| Ledger drift | Financial loss | Double-entry postings, derived balances, no mutable balance columns; the API reconciles on a schedule and alerts ops on any imbalance. |
 | Payout fraud / money laundering | Financial and legal risk | $5 threshold, trust audit, address uniqueness, frozen state, manual review for mid-band. |
 
 ---
@@ -440,7 +524,8 @@ MeanTime should feel like a quiet utility, not an ad network:
 - [x] Referral and payout request paths return sensible results.
 - [x] No raw IP or prompt text appears in the database or logs.
 
-> **Current status:** build, typecheck, unit tests (`pnpm test`), and smoke suite
+> **Current status:** build, typecheck, unit and extension tests (`pnpm test`), the
+> widget browser test (`pnpm test:browser`), and smoke suite
 > (`pnpm smoke`) pass; compose stack (Postgres, Redis, s3mock, real Laya) verified
 > healthy; auth/onboarding and moderation flows verified end-to-end. See [TASKS.md](./TASKS.md).
 
@@ -454,12 +539,17 @@ MeanTime should feel like a quiet utility, not an ad network:
    (cold start, checkpoint size, CPU vs GPU)?
 3. Should the 55% share be fixed or vary by campaign tier?
 4. What is the minimum viable payout processor, and in which jurisdictions?
+   (Launch answer: none; payouts are manual.)
 5. Is a server-patchable selector config endpoint worth the added attack surface?
 6. Should power users be able to opt into a higher ad frequency for more
    earnings, or does that undermine the "quiet" promise?
 7. How long should impression and fraud data be retained?
 8. What is the appeal path for a frozen payout or rejected task?
 9. Do advertisers need impression-level reporting, or are aggregates sufficient?
+10. Should members keep a saved shipping address on their profile? Today an
+    address is given per reward claim, sealed, and deleted once the parcel ships
+    or the claim closes; a saved address book would hold personal addresses
+    indefinitely and needs its own retention and access decision.
 
 ---
 
@@ -467,7 +557,7 @@ MeanTime should feel like a quiet utility, not an ad network:
 
 These surfaces extend the wait-time ad product without changing the money
 invariants in §2. Every one of them preserves the 55/45 split, the
-5,000 ms verified view, the 75%-visible/focused-window requirement, and the
+per-campaign verified view time (2–15 s, default 5 s), the 75%-visible/focused-window requirement, and the
 single-use lease.
 
 ### 14.1 Ad rotation
@@ -482,7 +572,11 @@ is paid, audited, and fraud-scored independently.
 
 ### 14.2 Daily Insights
 
-Insights are short educational reads shown only when no ad is available. They
+Insights are short educational reads shown when no ad is available, or
+always when the user picks "Insights only". They solve cold start: a new
+install, or a region with no campaigns yet, still gets something useful in
+the wait. An insight closes when the answer starts (unless the pointer is on
+it). They
 never create an impression, lease, advertiser charge, CPVV billing event, or
 earning. Users choose topics, can disable sponsored insights, and set a daily
 limit; editorial insights are labelled separately from advertiser-contributed
@@ -499,9 +593,11 @@ dismissal is permanent until the user changes it.
 
 ### 14.4 Revenue-backed referrals
 
-A referral bonus vests only after the referred user earns $1.00 from **verified
+Starter bonuses vest only after the new user earns $5.00 from **verified
 advertising revenue share**, not from welcome, promo, task, or referral credits.
-The platform margin from that qualifying revenue must cover the bonus before it
+That covers the $0.50 welcome bonus, the referred user's $0.50 and the
+referrer's tiered bonus ($0.50 / $0.40 / $0.30, then $0.20). The platform
+margin from that qualifying revenue must cover the bonuses before the referral
 is reserved. Reversed impressions net out of qualifying earnings through
 negative adjustment entries. The lifecycle is persisted as pending → qualified →
 funded/payable → paid, with `fundedAt`/`payableAt` timestamps. There are no
@@ -509,11 +605,40 @@ multi-level cascades.
 
 ### 14.5 Milestones and rewards
 
-Milestones are based on lifetime verified views. Digital and physical rewards
-are supported; physical rewards are seeded `paused` until fulfillment and unit
-economics are verified, and a claim cannot be submitted while paused. Claims are
+Milestones are based on lifetime verified **ad earnings** (the user's 55%
+share, in micro-dollars), not view counts, so a milestone's cost is tied to the
+revenue that funds it. The seeded plan is a sticker pack at $5 (about $1 landed
+cost), a T-shirt at $25 (about $15) and a hoodie at $75 (about $42).
+
+The economics model lives in `packages/shared/src/economics.ts`:
+
+- When a user has earned E, advertisers paid E × 100/55 and the platform kept
+  E × 45/55. At $5 earned the platform has $4.09, not 45% × $5.
+- Starter cost is planned at the worst case: $0.50 welcome + $0.50 referred +
+  $0.50 first referrer tier = $1.50.
+- At every milestone threshold, the platform share must cover the starter cost
+  and every reward unlocked so far with at least **$0.50** left over
+  (`MIN_REWARD_MARGIN_MICRO`). Hosting, review time and payout fees are not
+  modelled; the margin is there to absorb them.
+- The seeded plan keeps $1.59 at $5, $2.95 at $25 and $1.86 at $75. At $25 a
+  T-shirt can cost up to $17.45. A hoodie at $50 would have to cost $22.91 or
+  less, which is why it is seeded at $75.
+- The admin API refuses to activate or reprice a milestone into a plan that
+  breaks the margin (409 `milestone_unprofitable`).
+
+Digital and physical rewards are supported; physical rewards are seeded
+`paused` until fulfillment and unit economics are verified, and a claim cannot
+be submitted while paused. Claims are
 reviewed by an operator and carry shipping details only for physical rewards.
+The address is structured (name, street, city, region, postal code, country,
+optional phone), sealed with AES-256-GCM before it is stored, revealed to an
+operator only by an explicit, audited, rate-limited action, and deleted once
+the claim is shipped or rejected. Claims fail closed when no encryption key is
+configured.
 Rewards are recognition, not a replacement for the 55% earnings share.
+They are presented as free gifts unlocked by earnings: claiming one never
+deducts from the balance, and the reward path fills green up to the member's
+current position.
 
 ### 14.6 Advertiser intelligence and education
 

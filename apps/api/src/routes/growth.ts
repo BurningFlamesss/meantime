@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { and, desc, eq, gt, gte, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import {
   INTEREST_CATEGORIES,
   INTEREST_IDS,
@@ -31,6 +32,8 @@ import { requireAdvertiser, requireUser } from "../context.js";
 import { rateLimit } from "../rate-limit.js";
 import { moderateCampaign, layaConfigFromEnv } from "../moderation/laya.js";
 import { refreshDiscoveredInterests } from "../interests.js";
+import { sealShipping } from "../shipping.js";
+import { qualifyingAdvertisingEarningsMicro } from "../referrals.js";
 
 const DAY_MS = 86_400_000;
 
@@ -179,7 +182,7 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post("/me/insights/:id/delivered", async (req, reply) => {
     const auth = requireUser(req, reply, ctx.env.JWT_SECRET);
     if (!auth?.userId) return;
-    if (!rateLimit(req, reply, "insight_delivery", 60, 60_000, auth.userId)) return;
+    if (!(await rateLimit(req, reply, "insight_delivery", 60, 60_000, auth.userId))) return;
     const { id } = req.params as { id: string };
     const [row] = await ctx.db.select().from(insights).where(eq(insights.id, id)).limit(1);
     if (!row || row.editorialStatus !== "published") {
@@ -371,10 +374,13 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
         ),
       );
     const verifiedViews = Number(countRow?.count ?? 0);
+    // Milestones unlock on verified ad earnings, not views: per-view pay
+    // follows each campaign's bid, and only earnings fund the merch.
+    const earnedMicro = Math.max(0, Number(await qualifyingAdvertisingEarningsMicro(ctx.db, userId)));
     const milestones = await ctx.db
       .select()
       .from(rewardMilestones)
-      .orderBy(rewardMilestones.requiredVerifiedViews);
+      .orderBy(asc(rewardMilestones.requiredEarningsMicro), asc(rewardMilestones.name));
     const claims = await ctx.db
       .select()
       .from(userRewards)
@@ -383,26 +389,28 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
 
     const rows: RewardMilestoneView[] = milestones.map((m) => {
       const claim = claimsByMilestone.get(m.id);
+      const required = Number(m.requiredEarningsMicro);
       return {
         id: m.id,
         name: m.name,
-        requiredVerifiedViews: m.requiredVerifiedViews,
+        requiredEarningsMicro: required,
         rewardType: m.rewardType,
         rewardDescription: m.rewardDescription,
         status: m.status,
+        earnedMicro,
+        remainingMicro: Math.max(0, required - earnedMicro),
+        progress: required > 0 ? Math.min(1, earnedMicro / required) : 0,
         verifiedViews,
-        remaining: Math.max(0, m.requiredVerifiedViews - verifiedViews),
-        progress: Math.min(1, verifiedViews / m.requiredVerifiedViews),
         claimStatus: claim?.claimStatus ?? null,
       };
     });
-    return { verifiedViews, milestones: rows };
+    return { verifiedViews, earnedMicro, milestones: rows };
   });
 
   app.post("/me/rewards/:milestoneId/claim", async (req, reply) => {
     const auth = requireUser(req, reply, ctx.env.JWT_SECRET);
     if (!auth?.userId) return;
-    if (!rateLimit(req, reply, "reward_claim", 10, 3_600_000, auth.userId)) return;
+    if (!(await rateLimit(req, reply, "reward_claim", 10, 3_600_000, auth.userId))) return;
     const userId = auth.userId;
     const { milestoneId } = req.params as { milestoneId: string };
     const body = rewardClaimSchema.parse(req.body ?? {});
@@ -416,26 +424,26 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
     if (milestone.status !== "active") {
       return reply.code(409).send({ error: "reward_unavailable", status: milestone.status });
     }
-    if (milestone.rewardType === "physical" && (!body.shippingName || !body.shippingAddress || !body.shippingCountry)) {
+    const physical = milestone.rewardType === "physical";
+    if (physical && !body.shipping) {
       return reply.code(400).send({ error: "shipping_required" });
     }
+    // Fail closed: without the sealing key an address would have to be stored
+    // in plaintext, so the claim waits until the operator configures one.
+    const shippingKey = ctx.env.SHIPPING_ENCRYPTION_KEY;
+    if (physical && !shippingKey) {
+      return reply.code(503).send({ error: "shipping_unavailable" });
+    }
 
-    const [countRow] = await ctx.db
-      .select({ count: sql<number>`count(*)` })
-      .from(impressions)
-      .where(
-        and(
-          eq(impressions.userId, userId),
-          eq(impressions.earned, true),
-          eq(impressions.status, "verified"),
-        ),
-      );
-    const verifiedViews = Number(countRow?.count ?? 0);
-    if (verifiedViews < milestone.requiredVerifiedViews) {
+    // A milestone without an earnings threshold (a legacy view-count row the
+    // admin has not re-priced) is never claimable.
+    const required = milestone.requiredEarningsMicro;
+    const earned = await qualifyingAdvertisingEarningsMicro(ctx.db, userId);
+    if (required <= 0n || earned < required) {
       return reply.code(409).send({
         error: "not_eligible",
-        required: milestone.requiredVerifiedViews,
-        verifiedViews,
+        requiredEarningsMicro: Number(required),
+        earnedMicro: Number(earned),
       });
     }
 
@@ -451,20 +459,35 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
       return reply.code(409).send({ error: "already_claimed", status: existing.claimStatus });
     }
 
+    // The claim id is sealed into the address as associated data, so it is
+    // fixed before the row is written.
+    const claimId = existing?.id ?? randomUUID();
+    const shipping = physical && shippingKey && body.shipping ? body.shipping : null;
     const values = {
       userId,
       milestoneId,
       claimStatus: "requested" as const,
-      shippingName: body.shippingName ?? null,
-      shippingAddress: body.shippingAddress ?? null,
-      shippingCountry: body.shippingCountry ?? null,
+      shippingSealed: shipping && shippingKey ? sealShipping(shippingKey, claimId, shipping) : null,
+      shippingCountry: shipping ? shipping.country : null,
       claimedAt: new Date(),
       updatedAt: new Date(),
     };
     const [claim] = existing
       ? await ctx.db.update(userRewards).set(values).where(eq(userRewards.id, existing.id)).returning()
-      : await ctx.db.insert(userRewards).values(values).returning();
-    return { ok: true, claim };
+      : await ctx.db.insert(userRewards).values({ id: claimId, ...values }).returning();
+    if (!claim) return reply.code(500).send({ error: "internal_error" });
+    // Never echo the sealed blob; the user already knows what they typed.
+    return {
+      ok: true,
+      claim: {
+        id: claim.id,
+        milestoneId: claim.milestoneId,
+        claimStatus: claim.claimStatus,
+        shippingCountry: claim.shippingCountry,
+        hasShippingAddress: claim.shippingSealed !== null,
+        claimedAt: claim.claimedAt,
+      },
+    };
   });
 
   /* ------------------- advertiser-contributed insights ------------------- */
@@ -503,7 +526,7 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post("/advertiser/insights", async (req, reply) => {
     const auth = requireAdvertiser(req, reply, ctx.env.JWT_SECRET);
     if (!auth?.advertiserId) return;
-    if (!rateLimit(req, reply, "insight_submit", 10, 86_400_000, auth.advertiserId)) return;
+    if (!(await rateLimit(req, reply, "insight_submit", 10, 86_400_000, auth.advertiserId))) return;
     const body = insightSubmissionSchema.parse(req.body);
     if (!INTEREST_IDS.includes(body.categoryId as (typeof INTEREST_IDS)[number])) {
       return reply.code(400).send({ error: "invalid_category" });
@@ -519,7 +542,7 @@ export async function growthRoutes(app: FastifyInstance, ctx: AppContext) {
         headline: body.title,
         bodyText: `${body.introduction}\n\n${body.content}`,
         ctaText: body.ctaLabel ?? "Learn more",
-        targetUrl: body.destinationUrl ?? advertiser?.website ?? "https://meantime.app",
+        targetUrl: body.destinationUrl ?? advertiser?.website ?? "https://meantime.tech",
         advertiserAgeDays: advertiser
           ? (Date.now() - advertiser.createdAt.getTime()) / DAY_MS
           : 0,

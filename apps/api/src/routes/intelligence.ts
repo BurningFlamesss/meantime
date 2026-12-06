@@ -9,6 +9,7 @@ import {
 import { campaignVariants, campaigns, clickEvents, impressions } from "@meantime/shared/db";
 import type { AppContext } from "../context.js";
 import { requireAdvertiser } from "../context.js";
+import { countedClicksFor } from "../clicks.js";
 
 const estimateQuery = z.object({
   platforms: z.string().max(200).optional(),
@@ -181,7 +182,7 @@ export async function intelligenceRoutes(app: FastifyInstance, ctx: AppContext) 
     const [clicks] = await ctx.db
       .select({ count: sql<number>`count(*)` })
       .from(clickEvents)
-      .where(eq(clickEvents.campaignId, id));
+      .where(countedClicksFor(id));
 
     const views = Number(totals?.views ?? 0);
     const verified = Number(totals?.verified ?? 0);

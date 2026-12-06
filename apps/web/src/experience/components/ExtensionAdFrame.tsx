@@ -1,34 +1,44 @@
-import { Puzzle } from "lucide-react";
 import { AdBox, type Creative } from "./AdBox";
-import { BrandMark } from "./Brand";
 
+/**
+ * The slot the extension mounts into. The pill carries its own "Ad" label, so
+ * the frame adds no chrome of its own: what renders here is what a user sees
+ * on ChatGPT, Claude, Gemini, Grok or DeepSeek.
+ */
 export function ExtensionAdFrame({
   id = "extension-ad",
-  label = true,
   creative,
   progress,
   onClose,
   onCta,
+  onPause,
+  onHoverChange,
+  theme,
+  placement,
 }: {
   id?: string;
-  label?: boolean;
   creative?: Creative;
   progress?: number;
   onClose?: () => void;
   onCta?: () => void;
+  onPause?: (minutes: number) => void;
+  onHoverChange?: (hovering: boolean) => void;
+  theme?: "light" | "dark";
+  placement?: "preview" | "thinking_indicator" | "above_composer";
 }) {
   return (
     <div className="extension-ad-frame" data-testid={`${id}-placement`}>
-      {label && (
-        <div className="extension-placement-label">
-          <BrandMark />
-          <span>meantime</span>
-          <i />
-          <Puzzle size={10} />
-          <span>IN-PAGE EXTENSION</span>
-        </div>
-      )}
-      <AdBox id={id} creative={creative} progress={progress} onClose={onClose} onCta={onCta} />
+      <AdBox
+        id={id}
+        creative={creative}
+        progress={progress}
+        onClose={onClose}
+        onCta={onCta}
+        onPause={onPause}
+        onHoverChange={onHoverChange}
+        theme={theme}
+        placement={placement}
+      />
     </div>
   );
 }

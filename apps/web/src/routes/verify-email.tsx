@@ -9,6 +9,7 @@ export interface VerifyEmailSearch {
 }
 
 export const Route = createFileRoute("/verify-email")({
+  head: () => ({ meta: [{ title: "Verify your email | MeanTime" }] }),
   validateSearch: (search: Record<string, unknown>): VerifyEmailSearch => ({
     token: typeof search.token === "string" ? search.token : undefined,
   }),
@@ -134,7 +135,7 @@ function VerifyEmailPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
-            {resendStatus && <p className="task-note">{resendStatus}</p>}
+            {resendStatus && <p className="task-note" role="status">{resendStatus}</p>}
             <button type="submit" disabled={resending} className="button primary">
               {resending ? "Sending…" : "Resend verification email"}
             </button>
@@ -160,7 +161,7 @@ function VerifyEmailPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
-            {resendStatus && <p className="task-note">{resendStatus}</p>}
+            {resendStatus && <p className="task-note" role="status">{resendStatus}</p>}
             <button type="submit" disabled={resending} className="button primary">
               {resending ? "Sending…" : "Send verification link"}
             </button>

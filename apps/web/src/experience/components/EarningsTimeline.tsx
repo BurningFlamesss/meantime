@@ -7,14 +7,34 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import type { ExperienceActivityDay } from "@meantime/shared";
+import { chartTooltip } from "./chart-tooltip";
 
-export function EarningsTimeline({ period = "7" }: { period?: string }) {
-  const data = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day, i) => ({
-    day,
-    earnings: [1.21, 1.84, 1.42, 2.66, 2.28, 3.09, 2.35][i]! * (period === "30" ? 4 : 1),
+const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" });
+const SHORT_DATE = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
+
+function labelFor(day: string, short: boolean): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return day;
+  return short ? WEEKDAY.format(date) : SHORT_DATE.format(date);
+}
+
+/** Daily verified earnings from the viewer's own impressions (UTC days). */
+export function EarningsTimeline({ days }: { days: ExperienceActivityDay[] }) {
+  const short = days.length <= 7;
+  const data = days.map((d) => ({
+    day: labelFor(d.day, short),
+    earnings: d.earnedMicro / 1_000_000,
+    views: d.views,
   }));
+  const empty = data.every((d) => d.views === 0);
   return (
     <div className="earnings-timeline" data-testid="earnings-timeline">
+      {empty ? (
+        <p className="chart-empty" data-testid="earnings-timeline-empty">
+          No verified views in this period yet. Earnings appear here as they verify.
+        </p>
+      ) : null}
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <AreaChart data={data} margin={{ top: 15, right: 5, bottom: 0, left: -26 }}>
           <defs>
@@ -23,30 +43,29 @@ export function EarningsTimeline({ period = "7" }: { period?: string }) {
               <stop offset="1" stopColor="#10b981" stopOpacity={0} />
             </linearGradient>
           </defs>
-          <CartesianGrid vertical={false} stroke="#ffffff09" />
+          <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
           <XAxis
             dataKey="day"
             tickLine={false}
             axisLine={false}
-            tick={{ fill: "#6b6b77", fontSize: 10 }}
+            tick={{ fill: "var(--chart-tick)", fontSize: 11 }}
+            interval="preserveStartEnd"
+            minTickGap={16}
             dy={8}
           />
           <YAxis
             tickLine={false}
             axisLine={false}
-            tick={{ fill: "#6b6b77", fontSize: 9 }}
-            tickFormatter={(v: number) => `$${v}`}
+            tick={{ fill: "var(--chart-tick)", fontSize: 10 }}
+            tickFormatter={(v: number) => `$${v.toFixed(v < 1 ? 2 : 0)}`}
           />
-          <Tooltip
-            cursor={false}
-            contentStyle={{
-              background: "#18181e",
-              border: "1px solid #303039",
-              borderRadius: 6,
-              fontSize: 11,
-            }}
-            formatter={((v: unknown) => [`$${(v as number).toFixed(2)}`, "Sample earnings"]) as any}
-          />
+          {empty ? null : (
+            <Tooltip
+              cursor={false}
+              {...chartTooltip}
+              formatter={(value) => [`$${Number(value).toFixed(4)}`, "Earned"]}
+            />
+          )}
           <Area
             type="monotone"
             dataKey="earnings"

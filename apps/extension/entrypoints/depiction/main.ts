@@ -11,12 +11,13 @@
  * Rules this page keeps:
  *  - no prompt text is ever read, stored, or transmitted (the chat turns are
  *    static, written by hand, and never inspected);
- *  - ads are text-only and labelled, with a http(s)-only CTA;
+ *  - ads are labelled text (plus an optional checked logo), with a http(s)-only CTA;
  *  - everything fails silent — an unavailable API leaves placeholders ("—");
  *  - no new permissions, no remote assets, no analytics.
  */
-import type { Insight, PrefetchedAd, TransparencyLogEntry, UserBalance } from "@meantime/shared";
+import type { Insight, ImpressionSummary, PrefetchedAd, UserBalance } from "@meantime/shared";
 import { WEB_BASE, apiFetch } from "../../lib/api-client";
+import { CONTENT_MODE_COPY, DISPLAY_MODE_COPY } from "@meantime/shared/pill";
 import { STORAGE_KEYS, getSettings, pauseState, type ExtensionSettings } from "../../lib/storage";
 import { resolveWidgetTheme } from "../../lib/theme";
 import { AdWidget, type WidgetCallbacks } from "../../lib/ad-widget";
@@ -33,7 +34,6 @@ import {
   pauseDetail,
   powerLabel,
   applyControlPatch,
-  type ContentMode,
   type ExtensionPageModel,
   type SupportedSite,
 } from "../../lib/extension-page";
@@ -93,15 +93,20 @@ function mountAd(slot: HTMLElement, settings: ExtensionSettings, site: Supported
   adWidget.mount(target, settings.placement, resolveWidgetTheme(settings.theme), site);
 }
 
+/** Bumped on every render so a late insight reply cannot mount a second pill. */
+let renderGeneration = 0;
+
 async function mountInsight(
   slot: HTMLElement,
   settings: ExtensionSettings,
   site: SupportedSite,
 ): Promise<void> {
+  const generation = renderGeneration;
   const res = (await chrome.runtime
     .sendMessage({ type: "get_insight" })
     .catch(() => null)) as { insight?: Insight | null } | null;
   const insight = res?.insight ?? null;
+  if (generation !== renderGeneration) return;
   if (!insight) return; // No insight available: fail silent, show nothing.
   insightWidget = new InsightWidget(
     insight,
@@ -120,23 +125,21 @@ async function loadBalance(model: ExtensionPageModel): Promise<void> {
   const verifiedViews = el<HTMLElement>("verified-views");
   const timeReclaimed = el<HTMLElement>("time-reclaimed");
   try {
-    // The transparency log powers the lifetime counts: a verified view is an
-    // eligible impression (>= 5,000 ms cumulative active viewport time).
-    const [balanceRes, log] = await Promise.all([
+    // Lifetime counts come from the server's summary: the transparency log
+    // stops at 100 rows, and each ad sets its own required view time.
+    const [balanceRes, summary] = await Promise.all([
       apiFetch<UserBalance>("/me/balance").catch(() => null),
-      apiFetch<TransparencyLogEntry[]>("/me/impressions").catch(() => null),
+      apiFetch<ImpressionSummary>("/me/impressions/summary").catch(() => null),
     ]);
     const res = await fetchBalance(async () => {
       if (!balanceRes) throw new Error("unavailable");
-      const eligible = (log ?? []).filter((entry) => entry.eligible);
       return {
         balanceMicro: balanceRes.availableMicro,
-        verifiedViews: eligible.length,
-        // Verified views each held the ad for the full MIN_VIEWABLE_MS.
-        timeReclaimedSeconds: eligible.length * 5,
+        verifiedViews: summary?.verifiedViews ?? null,
+        timeReclaimedSeconds: summary?.verifiedSeconds ?? null,
       };
     });
-    statBalance.textContent = money(res?.balanceMicro ?? null, 3);
+    statBalance.textContent = money(res?.balanceMicro ?? null, 4);
     const views = res?.verifiedViews ?? null;
     verifiedViews.textContent =
       views === null ? `${formatCount(null)} verified views` : `${formatCount(views)} verified views`;
@@ -147,28 +150,35 @@ async function loadBalance(model: ExtensionPageModel): Promise<void> {
   }
 }
 
-/** Depiction lens: the content modes plus an explicit "off" preview. */
-type DepictionMode = ContentMode | "off";
-
+/**
+ * One pill at a time, as on a real site: "ads" mounts the ad pill, and
+ * "insights" mounts a tip (or nothing, failing silent, when none is served).
+ */
 function renderSlots(settings: ExtensionSettings, site: SupportedSite): void {
+  renderGeneration += 1;
   destroyWidgets();
   const thinkingSlot = el<HTMLElement>("thinking-slot");
   const composerSlot = el<HTMLElement>("composer-slot");
   const slot = settings.placement === "above_composer" ? composerSlot : thinkingSlot;
-  // `off` renders neither. `insights_only` skips the ad, like the content
-  // script would when prefetch returns nothing.
-  const mode = currentContentMode();
-  if (mode === "off") return;
-  if (mode !== "insights_only") mountAd(slot, settings, site);
-  if (mode !== "ads_only") void mountInsight(slot, settings, site);
+  if (settings.contentMode === "insights") void mountInsight(slot, settings, site);
+  else mountAd(slot, settings, site);
 }
 
-const CONTENT_MODES: string[] = ["ads_in_insights", "ads_only", "insights_only", "off"];
-
-function currentContentMode(): DepictionMode {
-  const checked = document.querySelector<HTMLInputElement>('input[name="contentMode"]:checked');
-  const value = checked?.value as DepictionMode | undefined;
-  return value !== undefined && CONTENT_MODES.includes(value) ? value : "ads_in_insights";
+/** Mirror stored settings onto the replica's controls. */
+function renderControls(settings: ExtensionSettings): void {
+  const check = (name: string, value: string) => {
+    document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`).forEach((input) => {
+      input.checked = input.value === value;
+    });
+  };
+  check("contentMode", settings.contentMode);
+  check("displayMode", settings.displayMode);
+  check("placement", settings.placement);
+  el<HTMLSelectElement>("theme").value = settings.theme;
+  el<HTMLElement>("mode-label").textContent = CONTENT_MODE_COPY[settings.contentMode].label;
+  document.querySelectorAll<HTMLElement>("[data-ads-only]").forEach((group) => {
+    group.hidden = settings.contentMode === "insights";
+  });
 }
 
 async function init(): Promise<void> {
@@ -178,7 +188,17 @@ async function init(): Promise<void> {
   const powerLabel_ = el<HTMLElement>("power-label");
 
   el<HTMLElement>("site-label").textContent = site;
-  el<HTMLElement>("mode-label").textContent = currentContentMode();
+  document.querySelectorAll<HTMLElement>("[data-content-label]").forEach((node) => {
+    const copy = CONTENT_MODE_COPY[node.dataset.contentLabel === "insights" ? "insights" : "ads"];
+    node.textContent = copy.label;
+    node.closest("label")?.setAttribute("title", copy.description);
+  });
+  document.querySelectorAll<HTMLElement>("[data-mode-label]").forEach((node) => {
+    const copy =
+      DISPLAY_MODE_COPY[node.dataset.modeLabel === "wait_time_only" ? "wait_time_only" : "persist_until_5s"];
+    node.textContent = copy.label;
+    node.closest("label")?.setAttribute("title", copy.description);
+  });
   powerLabel_.textContent = powerLabel(model.enabled);
 
   const paused = pauseState(settings);
@@ -197,31 +217,34 @@ async function init(): Promise<void> {
       input.addEventListener("change", () => apply(input.value));
     });
   };
-  syncRadios("placement", async (value) => {
-    await applyControlPatch({ placement: value as ExtensionSettings["placement"] });
-    renderSlots(await getSettings(), site);
+  // Saves go through storage; the onChanged listener below re-renders, so a
+  // change made here or in the real popup lands the same way.
+  syncRadios("placement", (value) => {
+    void applyControlPatch({ placement: value as ExtensionSettings["placement"] });
   });
   syncRadios("contentMode", (value) => {
-    el<HTMLElement>("mode-label").textContent = value;
-    // renderSlots itself renders nothing for "off" — destroyWidgets() runs first.
-    renderSlots(settings, site);
+    void applyControlPatch({ contentMode: value === "insights" ? "insights" : "ads" });
+  });
+  syncRadios("displayMode", (value) => {
+    void applyControlPatch({ displayMode: value as ExtensionSettings["displayMode"] });
   });
 
   const themeSelect = el<HTMLSelectElement>("theme");
-  themeSelect.value = settings.theme;
-  themeSelect.addEventListener("change", async () => {
-    await applyControlPatch({ theme: themeSelect.value as ExtensionSettings["theme"] });
-    renderSlots(await getSettings(), site);
+  themeSelect.addEventListener("change", () => {
+    void applyControlPatch({ theme: themeSelect.value as ExtensionSettings["theme"] });
   });
 
-  // Storage changes made in the real popup should reflect here too.
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (STORAGE_KEYS.SETTINGS in changes) {
-      void getSettings().then((next) => renderSlots(next, site));
+      void getSettings().then((next) => {
+        renderControls(next);
+        renderSlots(next, site);
+      });
     }
   });
 
+  renderControls(settings);
   renderSlots(settings, site);
   void loadBalance(model);
   const footerNote = document.querySelector<HTMLElement>(".footnote");

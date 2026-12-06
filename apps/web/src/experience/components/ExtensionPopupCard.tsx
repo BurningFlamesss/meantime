@@ -13,6 +13,12 @@ import { BrandMark } from "./Brand";
 import { Switch } from "../ui/switch";
 import { ExtensionControls } from "../chat/ExtensionControls";
 import { money } from "../store";
+import {
+  AD_PAUSE_LABEL,
+  PAUSE_MINUTES_INDEFINITE,
+  PAUSE_OPTIONS,
+} from "@meantime/shared/pill";
+import { isPausedNow } from "../chat/useChatFlow";
 import { platforms } from "../content";
 import type { ChatSettings } from "../chat/useChatFlow";
 
@@ -22,19 +28,12 @@ export interface ExtensionPopupCardProps {
   disabled?: boolean;
   site?: string;
   onSiteChange?: (site: string) => void;
-  balanceMills?: number;
-  views?: number;
-  seconds?: number;
+  /** `null` renders the "—" placeholder (signed-out preview). */
+  balanceMills?: number | null;
+  views?: number | null;
+  seconds?: number | null;
   id?: string;
 }
-
-const DURATION_OPTIONS = [
-  { label: "5min", ms: 5 * 60 * 1000 },
-  { label: "10min", ms: 10 * 60 * 1000 },
-  { label: "30min", ms: 30 * 60 * 1000 },
-  { label: "1hour", ms: 60 * 60 * 1000 },
-  { label: "2hour", ms: 120 * 60 * 1000 },
-] as const;
 
 export function ExtensionPopupCard({
   settings,
@@ -48,10 +47,11 @@ export function ExtensionPopupCard({
   id,
 }: ExtensionPopupCardProps) {
   const [tab, setTab] = useState<"overview" | "settings">("overview");
+  const settingsToggleLabel =
+    tab === "overview" ? "Show configuration and supported sites" : "Back to overview";
   const [configAccordionOpen, setConfigAccordionOpen] = useState(false);
-  const [showCustom, setShowCustom] = useState(false);
-  const [customMinutes, setCustomMinutes] = useState(15);
   const [now, setNow] = useState(Date.now());
+  const [pauseChoice, setPauseChoice] = useState<number>(PAUSE_OPTIONS[0]?.minutes ?? 10);
 
   // 1-second ticker for countdown
   useEffect(() => {
@@ -61,8 +61,8 @@ export function ExtensionPopupCard({
 
   const pausedUntil = settings.pausedUntil ?? null;
   const isIndefiniteOff = !settings.enabled && !pausedUntil;
-  const isTimedPause = Boolean(pausedUntil && pausedUntil > now);
-  const isPaused = isIndefiniteOff || isTimedPause;
+  const isTimedPause = pausedUntil != null && pausedUntil > now;
+  const isPaused = isPausedNow(settings, now);
   const remainingMs = pausedUntil ? Math.max(0, pausedUntil - now) : 0;
 
   // Auto-enable after pause duration has passed from moment of setting
@@ -72,16 +72,15 @@ export function ExtensionPopupCard({
     }
   }, [now, pausedUntil, settings.enabled, onChange]);
 
-  const addPauseDuration = (durationMs: number) => {
-    const currentNow = Date.now();
-    // Stackable: if already paused until a future timestamp, add to that timestamp; otherwise add to current time
-    const base =
-      pausedUntil && pausedUntil > currentNow ? pausedUntil : currentNow;
-    const newPausedUntil = base + durationMs;
-    onChange({
-      enabled: false,
-      pausedUntil: newPausedUntil,
-    });
+  // The same list as the pill's ⏸ menu and the real popup. "For N minutes"
+  // means N minutes from now, not added to a running pause. The web preview
+  // has no browser session, so both open-ended options mean "until resumed".
+  const pauseFor = (minutes: number) => {
+    if (minutes < 0) {
+      handleTurnOff();
+      return;
+    }
+    onChange({ enabled: false, pausedUntil: Date.now() + minutes * 60_000 });
   };
 
   const handleTurnOff = () => {
@@ -110,7 +109,10 @@ export function ExtensionPopupCard({
   };
 
   const disableSection = (
-    <div className="popup-disable-panel" data-testid="extension-disable-section">
+    <div
+      className="popup-disable-panel"
+      data-testid="extension-disable-section"
+    >
       {isPaused && (
         <div
           className={`disable-status-banner ${isIndefiniteOff ? "is-off" : "is-timed"}`}
@@ -123,7 +125,7 @@ export function ExtensionPopupCard({
               {isIndefiniteOff
                 ? "MeanTime is off. You won't see ads until turned back on."
                 : remainingMs > 0
-                  ? `Resumes in ~${formatTimeRemaining(remainingMs)} (stackable)`
+                  ? `Resumes in ~${formatTimeRemaining(remainingMs)}`
                   : "Resuming..."}
             </p>
           </div>
@@ -139,83 +141,25 @@ export function ExtensionPopupCard({
         </div>
       )}
 
-      <div className="disable-options-title">
-        {isTimedPause ? "Add pause time (stackable)" : "Disable for"}
-      </div>
+      <div className="disable-options-title">{AD_PAUSE_LABEL}</div>
 
-      <div className="disable-options-grid">
-        {DURATION_OPTIONS.map(({ label, ms }) => (
+      <div className="disable-options-grid is-pause-list">
+        {PAUSE_OPTIONS.map(({ minutes, label }) => (
           <button
-            key={label}
+            key={minutes}
             type="button"
-            className="disable-duration-btn"
-            data-testid={`extension-disable-${label}`}
+            className={`disable-duration-btn ${
+              minutes === PAUSE_MINUTES_INDEFINITE && isIndefiniteOff
+                ? "active"
+                : ""
+            }`}
+            data-testid={`extension-disable-${minutes}`}
             disabled={disabled}
-            onClick={() => addPauseDuration(ms)}
+            onClick={() => pauseFor(minutes)}
           >
             {label}
           </button>
         ))}
-        <button
-          type="button"
-          className={`disable-duration-btn ${showCustom ? "active" : ""}`}
-          data-testid="extension-disable-custom"
-          disabled={disabled}
-          onClick={() => setShowCustom(!showCustom)}
-        >
-          custom
-        </button>
-      </div>
-
-      {showCustom && (
-        <form
-          className="disable-custom-row full-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (customMinutes > 0) {
-              addPauseDuration(customMinutes * 60 * 1000);
-              setShowCustom(false);
-            }
-          }}
-        >
-          <div className="custom-input-field">
-            <input
-              type="number"
-              min={1}
-              max={1440}
-              value={customMinutes}
-              onChange={(e) =>
-                setCustomMinutes(Math.max(1, Number(e.target.value)))
-              }
-              className="disable-custom-input"
-              aria-label="Custom pause minutes"
-              data-testid="extension-custom-minutes-input"
-            />
-            <span className="custom-unit-label">min</span>
-          </div>
-          <button
-            type="submit"
-            className="disable-custom-apply"
-            disabled={disabled}
-            data-testid="extension-custom-apply-btn"
-          >
-            Apply
-          </button>
-        </form>
-      )}
-
-      {/* Turn off option to prevent extension deletion */}
-      <div className="disable-turn-off-row">
-        <button
-          type="button"
-          className={`disable-turn-off-btn ${isIndefiniteOff ? "active" : ""}`}
-          data-testid="extension-turn-off-btn"
-          disabled={disabled}
-          onClick={isIndefiniteOff ? handleResume : handleTurnOff}
-        >
-          <Power size={11} />
-          <span>{isIndefiniteOff ? "Turn back on" : "Turn off (until turned on)"}</span>
-        </button>
       </div>
     </div>
   );
@@ -243,12 +187,14 @@ export function ExtensionPopupCard({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            title={tab === "overview" ? "Configuration & supported sites" : "Overview"}
+            title={settingsToggleLabel}
+            aria-label={settingsToggleLabel}
+            aria-pressed={tab === "settings"}
             data-testid="extension-settings-toggle"
             className={`popup-icon-btn ${tab === "settings" ? "active" : ""}`}
             onClick={() => setTab(tab === "overview" ? "settings" : "overview")}
           >
-            <Settings2 size={16} />
+            <Settings2 size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -262,10 +208,10 @@ export function ExtensionPopupCard({
               data-testid="extension-front-status-bar"
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <span className="mono text-[8px] uppercase tracking-wider font-semibold opacity-90">
+                <span className="mono text-[9.5px] uppercase tracking-wider font-semibold opacity-90">
                   {isIndefiniteOff ? "OFF" : "PAUSED"}
                 </span>
-                <span className="truncate text-[10px] text-foreground">
+                <span className="truncate text-[11px] text-foreground">
                   {isIndefiniteOff
                     ? "Ads silenced"
                     : `Resumes in ~${formatTimeRemaining(remainingMs)}`}
@@ -282,29 +228,68 @@ export function ExtensionPopupCard({
             </div>
           )}
 
+          {/* Pausing is the most common thing people open the popup for, so it
+              sits on the front screen, as in the real extension popup. */}
+          {!isPaused && (
+            <div className="popup-pause-row" data-testid="extension-front-pause">
+              <label htmlFor={`${id ?? "extension"}-pause-duration`}>{AD_PAUSE_LABEL}</label>
+              <select
+                id={`${id ?? "extension"}-pause-duration`}
+                value={pauseChoice}
+                disabled={disabled}
+                onChange={(e) => setPauseChoice(Number(e.target.value))}
+                data-testid="extension-front-pause-duration"
+              >
+                {PAUSE_OPTIONS.map(({ minutes, label }) => (
+                  <option key={minutes} value={minutes}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={disabled}
+                onClick={() => pauseFor(pauseChoice)}
+                data-testid="extension-front-pause-apply"
+              >
+                Pause
+              </button>
+            </div>
+          )}
+
           <div className="popup-balance">
             <span>YOUR VAULT</span>
             <strong className="mono" data-testid="extension-balance">
-              {money(balanceMills, 3)}
+              {balanceMills == null ? "—" : money(balanceMills, 4)}
             </strong>
-            <Link to="/payouts" data-testid="extension-payout-link">
-              Payouts
-              <ArrowUpRight size={12} />
-            </Link>
+            {balanceMills == null ? (
+              <Link to="/sign-in" data-testid="extension-payout-link" title="Sign in to see your balance">
+                Sign in
+                <ArrowUpRight size={12} aria-hidden="true" />
+              </Link>
+            ) : (
+              <Link to="/payouts" data-testid="extension-payout-link" title="Open payouts">
+                Payouts
+                <ArrowUpRight size={12} aria-hidden="true" />
+              </Link>
+            )}
           </div>
 
           <div className="popup-mini-stats">
             <div>
-              <Zap size={14} />
+              <Zap size={14} aria-hidden="true" />
               <b className="mono" data-testid="extension-views">
-                {views}
+                {views ?? "—"}
               </b>
               <span>Verified views</span>
             </div>
             <div>
-              <Clock3 size={14} />
+              <Clock3 size={14} aria-hidden="true" />
               <b className="mono">
-                {Math.floor(seconds / 3600)}h {Math.floor((seconds % 3600) / 60)}m
+                {seconds == null
+                  ? "—"
+                  : `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`}
               </b>
               <span>Time reclaimed</span>
             </div>
@@ -348,6 +333,7 @@ export function ExtensionPopupCard({
               <div className="flex items-center gap-2">
                 <Power
                   size={13}
+                  aria-hidden="true"
                   className={
                     isIndefiniteOff
                       ? "text-[#f87171]"
@@ -361,7 +347,7 @@ export function ExtensionPopupCard({
                     ? "Turned off · Click to configure"
                     : isTimedPause
                       ? `Paused · ${formatTimeRemaining(remainingMs)} left`
-                      : "Pause or turn off extension"}
+                      : "Pause or turn off ads"}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -372,8 +358,7 @@ export function ExtensionPopupCard({
                 >
                   {isIndefiniteOff ? "OFF" : isTimedPause ? "PAUSED" : "ACTIVE"}
                 </span>
-                <ChevronDown
-                  size={12}
+                <ChevronDown                  size={12} aria-hidden="true"
                   className={`power-chevron ${
                     configAccordionOpen ? "rotate-180" : ""
                   }`}
@@ -384,12 +369,12 @@ export function ExtensionPopupCard({
           </div>
 
           <div className="popup-sites-section">
-            <div className="eyebrow">SUPPORTED SITES</div>
+            <div className="eyebrow">SITES</div>
             {platforms.map((label) => (
               <div className="popup-site-setting" key={label}>
                 <span>{label}</span>
                 <Switch
-                  aria-label={`Enable ${label}`}
+                  aria-label={`Show on ${label}`}
                   data-testid={`extension-platform-${label}`}
                   checked={settings.platforms.includes(label)}
                   disabled={disabled}
@@ -406,15 +391,15 @@ export function ExtensionPopupCard({
           </div>
 
           <div className="popup-privacy">
-            <Check size={13} />
+            <Check size={13} aria-hidden="true" />
             Prompts stay yours.
           </div>
         </div>
       )}
 
       <div className="popup-footer">
-        <span>EXTENSION PREVIEW</span>
-        <span className="mono">v1.1</span>
+        <span>MEANTIME EXTENSION</span>
+        <span className="mono">v0.1.0</span>
       </div>
     </section>
   );

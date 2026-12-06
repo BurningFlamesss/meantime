@@ -1,0 +1,130 @@
+/* Two-step sign-in (TwoFactor.tsx): settings panel, enrollment, recovery codes. */
+.security-layout{display:grid;gap:24px;padding:24px 0 56px;max-width:760px}
+.mfa-panel{padding:26px 28px;display:flex;flex-direction:column;gap:20px}
+.mfa-panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}
+.mfa-panel-head h2{font-size:20px;font-weight:500;margin:10px 0 8px;color:#ececf0}
+.mfa-lede{margin:0;font-size:13px;line-height:1.6;color:#8b8b97;max-width:520px}
+.mfa-hint{margin:6px 0 0;font-size:12px;line-height:1.5;color:#73737e}
+.mfa-state{flex:none;font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--line);border-radius:999px;padding:5px 11px;color:#8b8b97}
+.mfa-state.on{border-color:#10b98166;color:#34d399;background:#10b9810d}
+.mfa-form{display:flex;flex-direction:column;gap:16px;max-width:520px}
+.mfa-confirm{display:flex;flex-direction:column;gap:16px}
+.mfa-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.mfa-actions .button{display:inline-flex;align-items:center;gap:7px}
+.mfa-panel>.button{align-self:flex-start;display:inline-flex;align-items:center;gap:7px}
+.mfa-code-input{font-family:'JetBrains Mono',monospace;letter-spacing:.12em;max-width:240px}
+.mfa-enroll{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}
+.mfa-qr{flex:none;width:176px;height:176px;border-radius:8px;background:#ffffff;padding:8px;border:1px solid var(--line)}
+/* A QR code needs a light quiet zone to scan, so the frame stays white in both themes. */
+:root[data-color-mode="light"] .mfa-qr{background:#ffffff}
+.mfa-enroll-copy{flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px}
+.mfa-steps{margin:0 0 6px;padding-left:18px;font-size:13px;line-height:1.8;color:#a1a1ab}
+.mfa-secret{display:flex;align-items:center;gap:8px;background:#0d0d10;border:1px solid #ffffff17;border-radius:8px;padding:9px 10px 9px 12px}
+.mfa-secret>code{flex:1;min-width:0;font-size:12px;color:#d4d4dc;word-break:break-all;letter-spacing:.04em}
+.mfa-recovery{display:flex;flex-direction:column;gap:16px}
+.mfa-code-grid{list-style:none;margin:0;padding:16px 18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 24px;border:1px solid var(--line);border-radius:8px;background:#0d0d10;font-size:13px;color:#e1e1e8}
+.mfa-check{display:flex;gap:9px;align-items:center;font-size:13px;color:#a1a1ab;cursor:pointer}
+.mfa-check>input{accent-color:#10b981;width:15px;height:15px}
+.mfa-recovery>.button{align-self:flex-start}
+.mfa-facts{display:grid;grid-template-columns:repeat(2,minmax(0,180px));gap:18px;margin:0}
+.mfa-facts dt{font-size:11px;color:#73737e;margin-bottom:6px}
+.mfa-facts dd{margin:0;font-size:15px;color:#e1e1e8;font-variant-numeric:tabular-nums}
+.auth-mfa-step{display:flex;flex-direction:column;gap:16px}
+.auth-mfa-back{align-self:flex-start;background:none;border:0;padding:0;font-size:13px;color:#8b8b97;cursor:pointer}
+.auth-mfa-back:hover{color:#e6e6ea}
+/* The advertiser code step sits in the centred studio gate; the field reads left to right. */
+.studio-auth .auth-field{text-align:left}
+.studio-auth .mfa-code-input{max-width:none}
+/* Profile page (ProfilePage.tsx). The header card is the page title; the account checks
+   are its one bold element. Sections below reuse .mfa-panel so two-step sign-in matches. */
+.avatar{overflow:hidden}
+.avatar>img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
+.profile-page{display:flex;flex-direction:column;gap:40px}
+.profile-page>*{width:100%}
+.profile-anchor{scroll-margin-top:24px}
+.profile-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,320px);border:1px solid var(--line);border-radius:8px;background:linear-gradient(120deg,#151519,#101013)}
+.profile-id{display:flex;gap:28px;align-items:flex-start;padding:34px 36px;min-width:0}
+.profile-photo-wrap{position:relative;flex:none}
+.profile-photo{width:96px;height:96px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;border:1px solid #10b98166;background:linear-gradient(135deg,#3c3b37,#202126);font-size:30px;font-weight:600;color:#dbccbf}
+.profile-photo>img{width:100%;height:100%;object-fit:cover;display:block}
+.profile-photo-edit{position:absolute;right:-2px;bottom:-2px;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:1px solid #ffffff1f;background:#1b1b21;color:#c9c9d1;cursor:pointer;box-shadow:0 0 0 3px #131317;transition:color .15s,border-color .15s}
+.profile-photo-edit:hover{color:#34d399;border-color:#10b98166}
+.profile-photo-edit:focus-visible,.profile-icon-button:focus-visible,.profile-tile:focus-visible,.profile-checks a:focus-visible{outline:2px solid var(--emerald);outline-offset:2px}
+.profile-photo-edit:disabled{opacity:.5;cursor:wait}
+.profile-photo-menu{max-width:260px}
+.profile-photo-menu [role=menuitem]{display:flex;align-items:center;gap:9px}
+.profile-photo-menu-hint{font-size:11px!important;font-weight:400!important;line-height:1.5;color:#73737e;padding:6px 12px!important}
+.profile-id-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;padding-top:6px}
+.profile-name{display:flex;align-items:center;gap:10px;min-width:0}
+.profile-name>h1{margin:0;font-size:32px;font-weight:550;line-height:1.15;color:#f2f2f6;overflow-wrap:anywhere}
+.profile-icon-button{flex:none;width:30px;height:30px;border-radius:5px;display:flex;align-items:center;justify-content:center;border:1px solid transparent;background:none;color:#73737e;cursor:pointer;transition:color .15s,border-color .15s}
+.profile-icon-button:hover{color:#e6e6ea;border-color:var(--line)}
+.profile-name-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-width:520px}
+.profile-name-form>.auth-input{flex:1 1 220px;min-width:0;font-size:18px}
+.profile-name-hint{flex-basis:100%;margin:0}
+.profile-email-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0;font-size:14px;color:#a1a1ab}
+.profile-email{min-width:0;overflow-wrap:anywhere}
+.mfa-state.warn{border-color:#fbbf2440;color:#fbbf24;background:#fbbf2408}
+.profile-verify{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.profile-verify .button{display:inline-flex;align-items:center;gap:7px}
+.profile-verify>.mfa-hint{margin:0}
+.profile-since{margin:4px 0 0;font-size:13px;color:#73737e;font-variant-numeric:tabular-nums}
+.profile-since>span{color:#a1a1ab}
+.profile-checks{border-left:1px solid var(--line);padding:30px 30px 28px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.profile-checks-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.profile-checks-head>h2{margin:0;font-size:14px;font-weight:500;color:#e1e1e8}
+.profile-checks-head>.mono{font-size:11px;color:#8b8b97}
+.profile-checks-bar{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.profile-checks-bar>i{height:6px;border-radius:2px;background:#27272f;transition:background-color .3s}
+.profile-checks-bar>i.done{background:var(--emerald)}
+.profile-checks ul{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column}
+.profile-checks li>a,.profile-checks li>div{display:flex;align-items:center;gap:11px;padding:11px 0;border-top:1px solid var(--line);font-size:13px;color:#a1a1ab;text-decoration:none}
+.profile-checks li>a{border-radius:2px;transition:color .15s}
+.profile-checks li>a:hover{color:#f2f2f6}
+.profile-lamp{flex:none;width:15px;height:15px;border-radius:50%;border:1px solid #4a4a54;display:flex;align-items:center;justify-content:center;color:#09090b}
+.profile-checks li.done .profile-lamp{border-color:var(--emerald);background:var(--emerald)}
+.profile-check-label{flex:1;min-width:0}
+.profile-check-status{font-family:'JetBrains Mono',monospace;font-size:11px;color:#73737e;text-align:right}
+.profile-checks li.done .profile-check-status{color:#34d399}
+.profile-columns{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:40px;align-items:start}
+.profile-page .mfa-panel{padding:24px 0 0}
+/* Setting up two-step spans its panel, on the profile and the brand studio alike:
+   the key on the left, the confirm step in its own column. */
+.mfa-form-enroll{max-width:none;flex-direction:row;align-items:flex-start;gap:40px}
+.mfa-form-enroll>.mfa-enroll{flex:1;min-width:0}
+.mfa-form-enroll .mfa-secret{max-width:440px}
+.mfa-form-enroll>.mfa-confirm{flex:none;width:300px;padding-left:40px;border-left:1px solid var(--line)}
+.mfa-form-enroll>.mfa-confirm .mfa-code-input{max-width:none}
+.profile-tiles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.profile-tiles>li{display:flex;min-width:0}
+.profile-tile{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;text-align:left;border:1px solid var(--line);border-radius:8px;background:linear-gradient(120deg,#151519,#101013);padding:15px 16px 12px;color:#8b8b97}
+.profile-tile.preferred{border-color:#10b98140}
+.profile-tile-top{display:flex;align-items:center;gap:8px;min-height:24px;font-size:12px;color:#8b8b97}
+.profile-tile-top>.mfa-state{margin-left:auto;display:inline-flex;align-items:center;gap:5px;padding:3px 8px}
+.profile-tile-top>svg{flex:none}
+.profile-tile.preferred .profile-tile-top>svg{color:#34d399}
+.profile-tile>strong{margin-top:6px;font-size:15px;font-weight:500;color:#ececf0;overflow-wrap:anywhere}
+.profile-tile>small{font-size:12px;color:#a1a1ab;overflow-wrap:anywhere}
+.profile-tile-actions{display:flex;gap:4px;margin:6px 0 0 -10px}
+.profile-tile-actions>.text-button{padding:6px 10px;font-size:12px}
+.profile-tile.empty{flex-direction:row;align-items:center;gap:10px;border-style:dashed;background:none;cursor:pointer;padding:13px 14px 13px 16px;transition:border-color .15s,color .15s}
+.profile-tile.empty:hover{border-color:#10b98166;color:#e1e1e8}
+.profile-tile.empty>svg{flex:none}
+.profile-tile-name{flex:1;min-width:0;font-size:13px;color:#c9c9d1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.profile-tile-add{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#8b8b97;transition:color .15s}
+.profile-tile.empty:hover .profile-tile-add{color:#34d399}
+.profile-empty{display:flex;gap:12px;align-items:flex-start;border:1px dashed var(--line);border-radius:8px;padding:18px;color:#73737e}
+.profile-empty>svg{flex:none;margin-top:1px}
+.profile-empty>p{margin:0;font-size:13px;line-height:1.6;color:#8b8b97}
+.profile-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.profile-row{display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line);color:#8b8b97}
+.profile-row:last-child{border-bottom:1px solid var(--line)}
+.profile-row-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.profile-row-copy strong{font-size:14px;font-weight:500;color:#e1e1e8}
+.profile-row-copy small{font-size:12px;color:#8b8b97;overflow-wrap:anywhere}
+.profile-privacy{display:flex;gap:8px;align-items:flex-start;margin:0;font-size:12px;line-height:1.6;color:#73737e}
+.profile-privacy>svg{flex:none;margin-top:3px;color:#34d399}
+@media(prefers-reduced-motion:reduce){.profile-checks-bar>i{transition:none}}
+@media(max-width:960px){.profile-hero{grid-template-columns:1fr}.profile-checks{border-left:0;border-top:1px solid var(--line);padding:24px 36px 26px}.profile-columns{grid-template-columns:1fr}}
+@media(max-width:820px){.mfa-form-enroll{flex-direction:column;gap:20px}.mfa-form-enroll>.mfa-confirm{width:100%;max-width:340px;padding-left:0;border-left:0}}
+@media(max-width:650px){.mfa-panel{padding:20px 18px}.mfa-panel-head{flex-direction:column-reverse;gap:10px}.mfa-qr{width:148px;height:148px}.mfa-code-grid{grid-template-columns:1fr 1fr;gap:8px 14px;font-size:12px;padding:14px}.mfa-facts{grid-template-columns:1fr 1fr}.profile-page{gap:32px}.profile-page .mfa-panel{padding:20px 0 0}.profile-id{flex-direction:column;gap:18px;padding:24px 20px}.profile-photo{width:80px;height:80px;font-size:25px}.profile-id-copy{padding-top:0}.profile-name>h1{font-size:26px}.profile-checks{padding:20px 20px 22px}.profile-tiles{grid-template-columns:1fr}}

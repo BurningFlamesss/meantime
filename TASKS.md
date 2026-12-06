@@ -1,6 +1,6 @@
 # MeanTime — Tasks and Roadmap
 
-**Last updated:** 2026-11-08 (Phase 0 evolution audit; referral qualification tightened)  
+**Last updated:** 2026-12-05 (widget browser test in CI, HoverTracker tests, Laya outage drill, production readiness pass, Laya outage alerts, secret rotation runbook, extension tests, exact number fields, copy buttons, studio drafts, slider steppers, analytics quick edit, funds flow, admin workspace, campaign budget caps, rewards path)  
 **Status legend:** `[x]` done · `[~]` partial · `[ ]` not started · `[!]` blocked  
 **Priority:** P0 = required for a testable end-to-end demo · P1 = required for
 private beta · P2 = post-launch / polish
@@ -31,6 +31,116 @@ reserve, and insight content source. See audit §8.
 
 ---
 
+## 0.2 Production readiness pass (2026-12-05)
+
+| Item | Status | Notes |
+|---|---|---|
+| Production env guard | `[x]` | `APP_MODE=production` refuses a local/non-https `WEB_ORIGIN`, `TRUST_PROXY=0`, short/placeholder/shared secrets, placeholder operator keys, no `ADMIN_API_KEY`, no SMTP. Optional gaps log `production:` warnings. 8 unit tests. |
+| Health and shutdown | `[x]` | `/health` liveness, `/health/ready` (Postgres gates, Redis reported). SIGTERM drains requests, closes pools, exits 0; startup failure exits 1. |
+| Proxy hardening | `[x]` | Caddy sends HSTS, nosniff, Referrer-Policy, frame denial, Permissions-Policy; hashed assets cached immutable. `caddy validate` passes. |
+| Extension store build | `[x]` | Production manifest grants only `https://api.meantime.tech`; popup server field and stored API base are dev-only. |
+| Lockfile | `[x]` | `pnpm-lock.yaml` was out of sync with `apps/docs/package.json`; `pnpm install --frozen-lockfile` now passes. |
+| CI workflow | `[x]` written, not yet run on GitHub | `.github/workflows/ci.yml`: frozen install, typecheck, build, manifest check, unit tests, migrate + ledger check on Postgres 16, migration drift. |
+| Deployment runbook | `[x]` | `apps/docs/.../platform/deployment.md`: secrets, production checks, systemd units, health checks, shutdown, proxy. |
+| Secret rotation runbook | `[x]` | "Rotating secrets" in `deployment.md`, effects table in `ARCHITECTURE.md` §10. No secret has a previous-key slot, so each rotation is a cut-over; operator keys and the Stripe webhook secret rotate without downtime. |
+| Laya outage alerting | `[x]` | `src/moderation/outage.ts` (pure `stepOutage`, 3 unit tests) + `src/moderation-alerts.ts`: 3 failed calls in a row log an error, write a `moderation_unavailable` fraud log and email `OPS_ALERT_EMAIL`; daily reminder; recovery logged. Passive and per instance. `/admin/overview` `moderationService`, shown as "Laya" in the reserve panel. 2026-12-05 drill on a disposable stack with a dead `LAYA_ENDPOINT`: the third failure logged one error (none at the fourth), wrote one `moderation_unavailable` row and sent the alert over SMTP to a local sink (subject, heading, failure count and the operator-queue link present); every submission stayed `needs_review` with `laya_unavailable`. Pointing the endpoint back at the stub logged the recovery. |
+| Operator two-step sign-in | `[x]` | Every operator key needs a TOTP authenticator: `POST /admin/session` takes key + code and returns an 8-hour session token (only its SHA-256 stored, `operator_sessions`); guarded routes take only `x-admin-session`. First sign-in enrols (trust on first use: audit-logged `operator_mfa_enrolled` and emailed to `OPS_ALERT_EMAIL`). Recovery codes, each use audited and emailed. Admin console "Authenticator reset" panel and `pnpm --filter @meantime/api mfa:reset` CLI. 10 codes per 10 min per key. Verified on the scratch stack 2026-12-05: enrol, sign in, replay refused, session revoked on Lock, reset by key id and by email. |
+| Member and advertiser two-step sign-in | `[x]` | Optional TOTP in web settings (members, advertisers) and the extension popup's sign-in. Password step returns a 5-minute challenge bound to the password hash; `/auth/mfa/verify`, `/advertiser/mfa/verify` rate-limited per IP and per account. 10 recovery codes (SHA-256 hashes), email notice on enable/disable. Secrets sealed with `MFA_ENCRYPTION_KEY` (AES-256-GCM; required in production). Migration `0015` (`mfa_factors`, `operator_sessions`). |
+| GeoIP | `[x]` | `apps/api/src/geo.ts` reads DB-IP Country Lite + ASN Lite (`mmdb-lib`) in process; no IP leaves the server and only the cluster, ASN and salted hash are kept. `pnpm geoip:update` downloads the monthly files into `apps/api/data/geoip/` (gitignored); the API reloads them every 12 h. Missing files ⇒ `XX-UNKNOWN`. CC BY 4.0, attributed on the privacy page. |
+| Profile page | `[x]` 2026-12-06 | `/profile` replaces `/security` (which now redirects, for old email links). One page for the photo, display name, email with its verification state and a resend button, member-since date, payout destinations with the preferred one, shipments of merch claims, and two-step sign-in. `PATCH /me/profile` (strict zod, 30/hour) sets `displayName` and `avatar`; migration `0016` adds `users.avatar`. The photo follows the logo rules (`AD_LOGO`: PNG/JPEG/WebP data URL, ≤24 KB, 128px square, no SVG, sniffed) through the shared `encodeSquareImage`; it is owner-only, so it is not reviewed, and must pass the admin logo check before it is ever shown to others. Shipping addresses stay sealed per claim: the page shows only country, status and whether one is held. A saved address book is PRD open question 10. Verified: typecheck, build, `pnpm test`, migration and an API smoke on a throwaway Postgres; no browser pass yet. |
+| Registration throttles | `[x]` existing | `auth_register` and `advertiser_register` already allow 8 attempts per 10 minutes per IP. |
+| Extension tests | `[x]` | `scripts/test-extension.mjs` (21 tests) runs the real ad cache, telemetry queue, `ViewportTimer` and `HoverTracker` against a fake `chrome.storage` and DOM. `scripts/test-widget-browser.mjs` (`pnpm test:browser`, 13 tests, in CI) bundles the real `AdWidget` into headless Chromium: pause-menu keys (Enter, arrows with wrap, Home/End, Escape refocus, Tab), `aria-expanded`, outside click, snooze and close callbacks, keys passing through to the page while the menu is closed, the accessibility tree (region, button and menu names, `expanded`, the focused item, read through CDP because the shadow root is closed), and the timer earning a 2 s view only while on screen. It found and fixed two bugs: `takeAd` called `pruneAdServeHistory()` inside its own `serial()` step and deadlocked every later cache operation in the worker; `ViewportTimer` dropped the time since the last frame on blur, tab hide or scroll-out instead of settling it first. |
+
+Decided 2026-12-05: Laya runs self-hosted in an LXC container
+(`infra/laya-host.sh`, no Docker needed; point `LAYA_ENDPOINT` at it over the
+private network). Real SMTP credentials are set in the deploy env. Stripe is
+not configured yet, so card top-ups stay off and advertisers top up by QR or
+bank transfer.
+
+Decided 2026-12-05: payouts launch as a manual process. Every payout waits for
+an admin, who checks the trust breakdown and sends it by hand (eSewa, Khalti,
+bank); no processor integration before launch. The same day added two-step
+sign-in (TOTP) for the admin console, required, and for members and
+advertisers, optional; and an offline GeoIP lookup (DB-IP Lite) in place of
+the first-octet table.
+
+Still open before launch: Stripe keys, and a browser E2E suite for the web
+app in CI (it needs a running API, web server and object store per run).
+Operators are still keys with an authenticator each, not named accounts.
+
+## 0.3 Audit fixes (2026-12-06)
+
+A self-audit found 27 bugs and inconsistencies; all are fixed. Migration
+`0017_talented_maria_hill` adds `ad_leases.variant_id`, `cpi_micro`,
+`duration_sec`, `auth_sessions.rotated_at`, the open-lease, refresh-token and
+impression-lease indexes, and a unique variant label per campaign.
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| 1 | Variant attribution | `[x]` | The lease signs `vid` and its row stores `variant_id`; settlement attributes the variant from the lease, never the client. |
+| 2 | Reversal refund amount | `[x]` | Refunds what was actually charged, read from the `advertiser_spend` ledger lines, not the campaign's current CPI. |
+| 3 | Double task approval | `[x]` | Row locked `FOR UPDATE` and resolved by a conditional update; a second approval gets 409 `already_resolved` and pays nothing. |
+| 4 | Extension refresh race | `[x]` | Concurrent refreshes share one in-flight request, so a rotated token no longer signs the user out. |
+| 5 | Reviewer could approve paid tasks | `[x]` | Approving a task needs the admin role; a review key can only reject. |
+| 6 | Card top-up credited by hand | `[x]` | Admin review of a card request returns 409 `card_credited_by_webhook`; only the Stripe webhook credits cards. |
+| 7 | Payout settle and failure | `[x]` | Only `approved` payouts settle. New `POST /admin/payouts/:id/fail` refunds the debit and notifies the member (409 `payout_not_failable` otherwise). |
+| 8 | Wallet number in fraud log | `[x]` | Removed from the fraud-log detail. |
+| 9 | Prefetch over-reserves budget | `[x]` | Prefetch counts open leases at their own price against both budgets (`openLeaseReservations`, `fitsReservation`). |
+| 10 | Duplicate variant labels | `[x]` | Unique index on `(campaign_id, label)`; a race returns a clean conflict (23505). |
+| 11 | Open-payout check | `[x]` | Includes `frozen` and `approved`, so a member cannot stack requests. |
+| 12 | Geo in production | `[x]` | `LOCAL_GEO_CLUSTER` never acts as a wildcard in production; warns once; production refuses `TRUST_PROXY<1`. |
+| 13 | Extension sign-out | `[x]` | A session the server ends clears the same keys as sign-out: identity, cached ads, frequency history and the prompt counter. |
+| 14 | Depiction totals | `[x]` | New `GET /me/impressions/summary`; the depiction page no longer sums a capped list. |
+| 15 | Required view time | `[x]` | One source, `requiredViewSec`, for prefetch, widget and settlement. |
+| 16 | Repricing an open lease | `[x]` | The lease row stores the price and duration; settlement uses them. |
+| 17 | Reversal and bonuses | `[x]` | A reversal that drops earnings below $5.00 re-locks starter bonuses and claws back the referral (`maybeRelockStarterBonuses`, `maybeClawBackReferral`). |
+| 18 | Daily spend on reversal | `[x]` | `spentToday` drops only for a view settled the same day; total spend always drops. |
+| 19 | Stale variant leases | `[x]` | `validate-leases` marks a lease stale when its variant was rejected or deleted. |
+| 20 | CTR inflation | `[x]` | Only clicks on earned impressions count toward CTR. |
+| 21 | Double activation | `[x]` | Campaign activation is a conditional update. |
+| 22 | Exhausted campaigns served | `[x]` | Prefetch skips campaigns out of total or daily budget; a daily-exhausted one returns on the next spend day. |
+| 23 | Frequency cap meaning | `[x]` comment | Documented that the cap counts every shown view, verified or not. Behaviour unchanged. |
+| 24 | Payout review race | `[x]` | Status is read inside the transaction with the row locked. |
+| 25 | Hardening | `[x]` | Refresh-token reuse after a 30 s grace ends the device's sessions (or all, for a deviceless token) and logs `refresh_token_reuse`. Leases are bound to the presenting device (`lease_device_mismatch`, also for sessions without a device row). Rate limits shared through Redis. Production CORS takes only `EXTENSION_ORIGINS`. |
+| 26 | Duration docs | `[x]` | PRD, architecture and docs agree on 2–15 s, default 5 s. |
+| 27 | Payout threshold name | `[x]` | `PAYOUT_THRESHOLD_USD` renamed `PAYOUT_THRESHOLD_MICRO`, which is what it holds. |
+
+Verified 2026-12-06: `pnpm typecheck`, `pnpm build`, `pnpm test` (97 unit,
+21 extension), migration 0017 on the dev database, and a focused API smoke
+(18 checks: refresh rotation, fast and late reuse, the summary endpoint,
+signed `dur`, device binding with and without a device row, a rejected lease
+staying usable on its own device).
+
+Also verified 2026-12-06, against a second API on the dev database with
+throwaway operator keys and their own TOTP: the full `pnpm smoke` (57/57),
+and an operator pass over HTTP (41 checks):
+- Reversal: refunds the advertiser exactly the charge, rolls back total and
+  same-day spend, re-locks the starter bonus, and refuses a second reversal.
+  The review role gets 403.
+- Variants: every lease signs `vid` exactly when it carries a variant. The
+  impression and lease rows record it. Withdrawing the variant turns its open
+  lease stale, and settlement then refuses it (`variant_withdrawn`).
+- Payouts: settle and fail return 409 before approval. A fail refunds the full
+  amount and notifies the member. Neither can repeat, and a settled payout
+  settles once.
+- Tasks: the review role can reject but not approve. A repeat approval is a
+  no-op, and two concurrent approvals pay once.
+- Top-ups: a card request cannot be credited by hand (409), and a bank top-up
+  cannot be credited twice.
+- Fraud log: `lease_device_mismatch` rows are written without raw values.
+- Limiter: the login limit is shared by two API processes on one Redis.
+- The ledger stays balanced.
+
+Not verified: a browser pass on real AI sites, a real Stripe webhook (Stripe is
+not configured in dev), and the Redis limiter across separate hosts.
+
+QR frames (2026-12-06): the light theme repainted the white frame around the
+authenticator QR (`.mfa-qr`) and the Nepal top-up QR (`.funds-qr>img`) near
+black, which leaves a scanner no quiet zone. Both now keep `#fff` through a
+`data-color-mode="light"` rule. Checked in headless Chromium against mocked
+responses: white in dark and light, and `rgb(18, 18, 18)` in light with the
+two rules removed. Not checked: a real phone scan.
+
 ## 0. Current snapshot
 
 | Area | Status | Evidence |
@@ -38,15 +148,16 @@ reserve, and insight content source. See audit §8.
 | Shared contracts, schema, crypto, selectors | `[x]` | `pnpm typecheck` + `pnpm build` pass. |
 | Fastify API and fraud engine | `[x]` verified | Against PostgreSQL 18: register/login, prefetch, telemetry (verified, replay, forged lease, low PoHI, below threshold), balance, impressions, referrals, tasks presign, payouts threshold, advertiser create/list/variants/stats/analytics/click. |
 | TanStack Start web app | `[x]` verified | Production SSR bundle serves all routes with 200. `/sign-up`, `/sign-in`, dashboard, sign-out, and sign-in-again passed 7/7 in Chromium. Advertiser sign-up/sign-in with rotating sessions, and `/r/:code` attribution. |
-| API smoke suite | `[~]` public path verified | 2026-11-25: 10/12 public checks passed against the running API + Laya stub; campaign creation now asserts `draft` + `needs_review` + advisory `approve`. The two failures are the expected operator-key gate and referral vesting blocked by it. Full reviewer path was not rerun. |
+| API smoke suite | `[x]` verified | 2026-12-05: `pnpm smoke` 57/57 against a scratch API on a disposable Postgres, Redis and s3mock with the Laya stub and an operator key signed in with its authenticator, including the reviewer path and referral vesting; `pnpm db:check` zero-sum afterwards. |
 | WXT extension | `[x]` verified | `.output/chrome-mv3` builds (189.2 KB; 94.5 KB content, 74.4 KB worker, 9.5 KB popup) and was loaded in real Chromium: first-run popup sign-up, prefetch, ad injection, 5 s payment, reload persistence, and sign-out all passed 19/19. |
-| Database migrations | `[x]` applied | `apps/api/drizzle/0000`–`0009`, 28 tables, applied to PostgreSQL 16 (compose) and 18. |
+| Database migrations | `[x]` applied | `apps/api/drizzle/0000`–`0015`, 32 tables, applied to a disposable scratch PostgreSQL on 2026-12-05 (earlier sets to PostgreSQL 16 compose and 18). |
 | Demo seed | `[x]` run | 1 advertiser + 2 active campaigns inserted; re-runs are idempotent. |
 | Docker compose | `[x]` services verified | 2026-11-25: Postgres 16, Redis 7, and s3mock started on alternate host ports; API `/health` returned 200 against them. Existing schema was present. Full Laya-container smoke was not rerun. |
 | Laya moderation | `[x]` advisory mapping | `node scripts/laya-check.mjs`: 36 passed, 0 failed, 1 skipped (real-model probes need `LAYA_ENDPOINT`). Every outcome is `needs_review` with an advisory `approve`/`flag`; blocked terms, fraud, phishing, unverified screenshots, and non-English verdicts flag. No Laya verdict is final. |
 | Labelled moderation benchmark | `[~]` script updated | The 26-case benchmark now scores advisory `approve`/`flag` and fails on any automatic decision. Last recorded model run flagged 11/12 fraud/phishing items; rerun against real `laya-serve` is pending. |
-| Automated tests | `[~]` harnesses | `pnpm test` (39/39), `pnpm smoke` (29 passed / 1 classifier-dependent skip in the 2026-11-08 run), `pnpm laya:check` (46/46), and `pnpm laya:bench` (26 cases) run against the real API, database, and classifier. No web/extension DOM suite. |
-| Auth/onboarding UX | `[x]` | Web sign-up/sign-in/sign-out and first-run popup onboarding work without manual storage edits. |
+| Automated tests | `[~]` harnesses | `pnpm test` (unit 96/96 + extension 21/21), `pnpm test:browser` (widget 13/13), `pnpm smoke` (57/57 on 2026-12-05 against a disposable Postgres, Redis, s3mock and the Laya stub), `pnpm laya:check` (46/46), and `pnpm laya:bench` (26 cases) run against the real API, database, and classifier. The extension cache, queue, timer and hover tracker run against a fake DOM, and the widget runs in headless Chromium in CI; no browser E2E of the web app in CI. |
+| Auth/onboarding UX | `[x]` | Web sign-up/sign-in/sign-out and first-run popup onboarding work without manual storage edits. 2026-12-03: redesigned auth pages, password reset by email (Nodemailer, console mode without SMTP credentials), signed-out `/extension` preview. |
+| Web accessibility | `[~]` heuristic audit | 2026-12-03, Playwright against the dev server, `/`, `/sign-in`, `/sign-up`, `/forgot-password`, `/reset-password`, `/extension` at 1366 and 390 px: 0 unnamed controls, 0 unhidden SVGs, distinct titles; skip link, route focus and shortcuts behave as specified. No axe or screen-reader pass yet; signed-in pages were not audited. The extension ad pill's accessibility tree (names, roles, `expanded`, menu focus) is checked in `pnpm test:browser`; that is not a screen-reader pass either. |
 
 ---
 
@@ -247,9 +358,11 @@ reserve, and insight content source. See audit §8.
 - [x] 22/22 adversarial checks pass (replay, forged lease, duplicate
       impression, budget exhaustion, click forgery, concurrent payouts, task
       duplicates, URL/key validation, zero-sum ledger).
-- [x] Added bounded in-process rate limits for register/login/refresh,
-      prefetch, telemetry, task submission, payouts, clicks, and reviewer
-      routes; verified 429 at the register/login bounds.
+- [x] Added bounded rate limits for register/login/refresh, prefetch,
+      telemetry, task submission, payouts, clicks, and reviewer routes;
+      verified 429 at the register/login bounds. Since 2026-12-06 the counters
+      are shared through Redis (HMAC-salted keys), with a per-process
+      fallback when Redis is slow or down.
 - [x] Persisted refresh sessions with single-use rotation and logout
       revocation; verified reuse of a rotated token returns 401.
 - [x] Added the reviewer API and a live `/admin` queue for campaigns, A/B
@@ -259,13 +372,34 @@ reserve, and insight content source. See audit §8.
 - [x] Verified the built extension in real Chromium against a ChatGPT-shaped
       fixture: mount under the new prompt, persist after a completed answer,
       earn at 5 s, flush telemetry, and credit 55% of the bid. Fixed a race
+- [x] One ad pill everywhere (extension + web):
+      - `PILL_CSS`, badge/close/pause labels, `PAUSE_OPTIONS`, and display/content
+        mode copy live in `packages/shared/src/pill.ts` (`@meantime/shared/pill`).
+        The extension injects the CSS into its closed shadow roots
+        (`lib/pill-host.ts`); the web root route injects it globally, so the
+        landing hero, `/extension`, and the depiction page render the same `mt-*`
+        markup the user sees on ChatGPT, Claude, Gemini, DeepSeek, and Grok.
+      - Badge "Ad" at 11px; close labelled "Close ad — no payout for this view"
+        and never paid; narrow viewports (≤480px) wrap the CTA under the copy.
+      - Display modes renamed in UI: "Until the ad finishes" (`persist_until_5s`)
+        and "Only while thinking" (`wait_time_only`, closes on first token
+        unless hovered, paid only if the threshold was met).
+      - Insights mode for cold start: "Ads and insights" / "Insights only";
+        insights-only skips pacing, leases, and prefetch. Insights close on the
+        first output token unless hovered.
+      - Per-site switches in the popup settings; `isSiteEnabled` gates mounts.
+      - Removed the document-wide re-anchor `MutationObserver` from the content
+        script. (The pre-existing composer-wait observer on
+        `document.documentElement` is still there, capped at 15 s — worth
+        scoping in a follow-up.)
+      - Not yet verified on the live AI sites or as an unpacked extension.
 - [x] Extension popup & Landing page simulation experience:
       - Increased `.hero-chat-demo .chat-workspace` height to 640px to eliminate the inner conversation scrollbar on prompt submission and response completion.
       - Enabled chat simulation submission for landing page visitors without requiring active session state.
       - Unified the extension popup UI across `/extension` and the browser simulation popover via `<ExtensionPopupCard />`.
       - Replaced the front view power switch with a turn-off icon + textual accordion ("Making time count" / "Taking a pause · X left" / "Turned off").
       - Added explicit indefinite "Turn off (until turned on)" option in addition to timed options to prevent user deletion/uninstallation, with clear "Turn on" resumption.
-      - Implemented stackable pause durations (`5min`, `10min`, `30min`, `1hour`, `2hour`, and `custom`) with automatic re-enable upon expiration and live countdown ticker.
+      - ~~Implemented stackable pause durations (`5min`, `10min`, `30min`, `1hour`, `2hour`, and `custom`)~~ Superseded: the web popup now uses the extension's single `PAUSE_OPTIONS` list (see "One ad pill everywhere" above); timed pauses still auto-resume with a live countdown.
       - Refined visual hierarchy, alignment, dark instrument surfaces, and eliminated header duplication in the configuration view; verified `SUPPORTED SITES` toggles for ChatGPT, Claude, Gemini, DeepSeek, and Grok.
       where a fast model's answer arriving during mount was treated as the
       baseline and rejected as `no_ai_mutation`.
@@ -483,8 +617,8 @@ up infra and seed data without manual edits.
 - [x] Covers the reviewer surface: operator-key rejection, the queue buckets,
       the advertiser self-activation guard, and campaign/task/payout/insight
       decisions (including the reward credit and payout debit). `ADMIN_API_KEY`
-      is read from `apps/api/.env` when present, so a plain `pnpm smoke`
-      exercises it.
+      is read from `apps/api/.env` when present (the first key of the list),
+      so a plain `pnpm smoke` exercises it.
 - [x] Playwright coverage for the web flow and the extension artifacts
       (`playwright-tests/test-system.spec.ts`, run with `npx playwright test`
       against a running web build): public routes at desktop and phone widths
@@ -532,7 +666,8 @@ raw IPs.
 - [x] Rate limiting on auth, prefetch, telemetry, tasks (presign + submit),
       payouts, clicks, and reviewer routes.
 - [x] Persist and rotate refresh tokens; logout revokes the session.
-- [ ] Revoke all sessions on password change (no password-change flow yet).
+- [~] Revoke all sessions on password change: password reset revokes every
+      refresh session; there is no signed-in password-change flow yet.
 - [x] Email verification shipped (register → verify → resend, enumeration-safe).
       Password reset remains open.
 - [x] Verify the lease signature in `POST /ads/click` before recording a click.
@@ -549,16 +684,19 @@ raw IPs.
 - [x] Payout trust score computed inside the request transaction, under the
       user row lock, matching the recorded `trustScoreAtRequest`.
 - [ ] Add CSRF strategy if cookies are introduced (bearer-only today).
-- [ ] Add secret rotation runbook (`LEASE_HMAC_SECRET`, `JWT_SECRET`, session
-      invalidation steps; the `IP_HASH_SALT` procedure is documented in
-      `ARCHITECTURE.md` §10).
-- [ ] Consider per-IP/per-user throttles on registration.
+- [x] Secret rotation runbook: "Rotating secrets" in
+      `apps/docs/.../platform/deployment.md`; effects in `ARCHITECTURE.md` §10.
+      Dual-key (previous secret) verification is not built; adding it is a
+      product decision.
+- [x] Per-IP throttles on registration (8 per 10 minutes for members and
+      advertisers). No per-user throttle: there is no user before sign-up.
 
 ### Correctness and money
 
-- [x] Reconciliation job: assert every ledger transaction sums to zero (`pnpm db:check`), plus programmatic operator reconciliation probe (`GET /admin/ledger/reconcile`).
+- [x] Reconciliation job: assert every ledger transaction sums to zero (`pnpm db:check`), plus programmatic operator reconciliation probe (`GET /admin/ledger/reconcile`) and the scheduled in-API check (`src/ledger-check.ts`), all three sharing one snapshot query.
 - [ ] Payout processor integration with idempotency keys and compensating
-      entries on failure.
+      entries on failure. Deferred by decision (2026-12-05): launch pays out
+      by hand after admin review.
 - [x] Payout state machine transitions (`requested → auditing → approved → paid`
       or `rejected/frozen`) with settlement endpoint (`POST /admin/payouts/:id/settle`),
       admin listing (`GET /admin/payouts`), and audit logging.
@@ -579,24 +717,44 @@ raw IPs.
 - [x] Payout review queue for `auditing` and `frozen` requests, with refund on
       rejection and debit-on-approval for frozen requests.
 - [ ] Appeal flow for rejected tasks and frozen payouts.
-- [x] Store reviewer notes and timestamps. Per-reviewer accounts and a shared
-      operator key's member identity remain open.
+- [x] Store reviewer notes and timestamps.
+- [x] Operator roles: `ADMIN_API_KEY` and `REVIEW_API_KEY` take one key per
+      person (comma separated). Reviewer keys moderate campaigns, variants,
+      tasks and insights only (`403 admin_role_required` elsewhere, empty
+      money buckets in the queue); `GET /admin/whoami` tells the web queue
+      which tabs to show. Audit entries carry `actorRole` and `actorKeyId`.
+- [x] Operator two-step sign-in: TOTP per key, server-side 8-hour sessions,
+      recovery codes, admin reset in the console and a break-glass CLI.
+- [ ] Named operator accounts (a person's name in the audit log rather than
+      a key id).
 - [x] Audit log for manual decisions (`fraud_logs`).
 - [ ] Document fraud-rule thresholds and tuning process.
 
 ### Extension
 
 - [x] Add `aria-label` to icon-only controls and Escape/outside-click menu close.
-- [ ] Add a focus trap for the menu.
+- [x] Keyboard menu: opening the pause menu focuses its first item; arrows,
+      Home and End move between items; Escape closes and returns focus to the
+      button; Tab closes it (menu-button pattern rather than a hard trap). Keys
+      are handled only while focus is inside the open menu.
 - [x] Add a first-run explainer and permissions rationale.
 - [x] Harden selector fallbacks for the two placements: "In the thinking bubble" and "Above prompt box", including Claude/Gemini/ChatGPT-specific anchors. Widget buttons are `type="button"` so they can never submit the host composer form.
-- [ ] Add an options page for API base, frequency, and placement.
+- [ ] Add an options page for frequency and placement. (The API base is
+  fixed in production builds since 2026-12-05; only dev builds may change it.)
 - [x] Add an explicit "ads paused" indicator.
 - [x] Add a popup pause picker and "until browser restart" mode, matching the
       in-page menu.
 - [x] Add popup quick links to the website, privacy policy, and terms.
-- [ ] Add unit tests for `filterEligible`, `takeAd`, `ViewportTimer`, and
-      `HoverTracker`.
+- [x] Popup light mode (header sun/moon, saved in `POPUP_COLOR_MODE`, follows
+      the system until chosen), available signed out. Signed-out form adds
+      "Forgot password?" (opens the website's reset page), show/hide
+      password, and a Caps Lock hint; the settings icon hides until signed
+      in. Readability: no text under 8px, brighter greys, font-rendering
+      hints (smoothing applies on macOS only). 2026-12-06.
+- [x] Unit tests for `filterEligible`, `takeAd`, `ViewportTimer`,
+      `HoverTracker` and the telemetry queue (`scripts/test-extension.mjs`),
+      plus a headless-Chromium test of the real widget
+      (`scripts/test-widget-browser.mjs`).
 - [ ] Consider Firefox MV3 support (out of scope for v0.1).
 
 ### Web
@@ -604,11 +762,43 @@ raw IPs.
 - [ ] Add error/loading states to all routes.
 - [ ] Add form validation messages and disabled states.
 - [ ] Add pagination or virtualisation for the transparency log.
+- [x] View transparency: the dashboard ledger filters Credited / Not counted
+      and explains each miss; advertiser analytics show "Filtered, not
+      charged" by reason. Both use `viewOutcome()` from `@meantime/shared`, so
+      fraud rule names stay server-side.
 - [ ] Add a dedicated campaign detail page.
 - [ ] Add per-variant stats for the base creative (A).
 - [ ] Add accessible table captions and sortable columns.
 - [ ] Add a mobile nav treatment.
-- [ ] Add `aria-live` for async results.
+- [~] Live regions for async results: inline errors use `role="alert"` and
+      notes `role="status"` (auth forms, tasks, verify-email, funds, admin
+      queue, account load). No screen-reader pass yet.
+- [x] Auth card shadow removed (`.auth-shell`): on the near-black page its
+      80px blur banded into a visible halo, and light mode turned it into a
+      grey smudge. Cards are border-only, per `DESIGN-SYSTEM.md`. 2026-12-06.
+- [x] Sign-in / sign-up: the aside is a flat panel (no radial washes), its
+      demo pill is the real `AdBox` (close control included) rather than a
+      hand-built copy, and a member whose account loads is sent to
+      `/dashboard`. A stale token is cleared by the store, so the form stays;
+      forgot/reset password still open while signed in. 2026-12-06.
+- [x] Light mode: `light-theme.js` also remapped colours inside hand-written
+      `[data-color-mode="light"]` rules, so the light chart, map and road
+      variables were inverted back to dark (black rewards road, dark radar
+      tooltip, black radar grid). Declarations inside a light rule are now
+      left as written. 2026-12-06.
+- [x] Recharts tooltips share `chartTooltip`
+      (`experience/components/chart-tooltip.ts`): themed background and
+      border, tight line spacing. Used by the interest radar and the earnings
+      timeline. 2026-12-06.
+- [x] Merch photos (`public/rewards/tee|hoodie|stickers.webp`) are
+      transparent cutouts. A local segmentation model
+      (`@imgly/background-removal-node`, run offline, not a dependency)
+      supplied only the alpha; every visible pixel is the original. The
+      studio-shadow haze was trimmed, and enclosed see-through spots (the
+      stickers' black ink) were filled back in. The drawer image no longer
+      uses `mix-blend-mode: screen`, so the black garments stay visible on the
+      dark sheet. Originals are kept byte-for-byte in
+      `apps/web/originals/rewards/`. 2026-12-06.
 
 ### Observability
 
@@ -616,31 +806,53 @@ raw IPs.
 - [ ] Add metrics for prefetch, telemetry acceptance, fraud flags, and payout
       verdicts.
 - [ ] Add tracing across API → DB/Redis/moderation.
-- [ ] Add alerting for ledger imbalance and moderation outage.
+- [x] Alert on ledger imbalance: the API reruns the reconciliation every
+      `LEDGER_CHECK_INTERVAL_MINUTES` (default 60, one instance per round via a
+      Postgres advisory lock, read on one snapshot). A failure logs a critical
+      `ledger_unbalanced` fraud log and emails `OPS_ALERT_EMAIL`, repeating
+      daily while it lasts; `/admin/overview` carries the last result.
+- [x] Alert on a Laya outage: three failed classifier calls in a row log an
+      error, write a `moderation_unavailable` fraud log and email
+      `OPS_ALERT_EMAIL`, with a daily reminder and a logged recovery.
+      Passive and per API instance; `/admin/overview` carries
+      `moderationService`.
 - [ ] Redact sensitive fields in logs.
 
 ### Testing
 
-- [x] Unit tests (`pnpm test` / `scripts/test-unit.mjs`, 32 checks) for shared
-      crypto, validators, cadence, trust, formatting, and extension cache dedup.
+- [x] Unit tests (`scripts/test-unit.mjs`, 83 checks) for shared crypto,
+      validators, cadence, trust, formatting, economics, production env
+      checks and Laya outage tracking.
 - [ ] API integration tests against a disposable Postgres.
 - [x] Playwright tests for the public landing, auth, tasks, referrals, and
       payouts routes (desktop + phone), plus the extension popup/depiction
       loaded unpacked. Signed-in flows (dashboard data, advertiser studio) need
       seeded accounts and are still to add.
-- [ ] Extension test harness for cache/dedup/timer logic.
-- [ ] CI workflow: install, typecheck, build, test, migration check.
+- [x] Extension test harness for cache/dedup/timer/hover logic
+      (`scripts/test-extension.mjs`, 21 checks, part of `pnpm test`).
+- [x] Widget browser test (`scripts/test-widget-browser.mjs`,
+      `pnpm test:browser`, 13 checks): the real `AdWidget` in headless
+      Chromium, keyboard menu, accessibility tree, callbacks and viewport
+      timer.
+- [x] CI workflow: install, typecheck, build, test, widget browser test,
+  migration check (`.github/workflows/ci.yml`, 2026-12-05; not yet run on
+  GitHub).
 
 ---
 
 ## 4. P2 — Post-launch / polish
 
 - [ ] Real classifier integration and model evaluation harness.
-- [ ] GeoIP dataset (MaxMind/DB-IP) behind `resolveGeo`.
+- [x] GeoIP dataset behind `resolveGeo`: DB-IP Lite country + ASN, offline.
 - [ ] Config endpoint for platform selectors so DOM changes can be patched
       without an extension release.
-- [ ] Advertiser billing: deposits, invoices, spend caps, receipts.
-- [ ] More payout methods and jurisdiction handling.
+- [ ] Advertiser billing: invoices, spend caps, receipts, Stripe refunds
+      mirrored in the ledger.
+- [ ] Wallet payout APIs (eSewa / Khalti / PayPal) and jurisdiction handling.
+- [ ] Brand tasks (after the first launch): brands set their own tasks, fund
+      the reward in advance like a campaign, same moderation as ads, payout
+      split 55% user / 45% platform. Specified in PRD §6 and the
+      `earning/tasks` docs page as planned.
 - [ ] Campaign scheduling and dayparting.
 - [ ] Frequency-cap UI and per-user controls.
 - [ ] Referral leaderboard (privacy-safe, opt-in).
@@ -679,7 +891,16 @@ separate token kind, plus a portal sign-in gate. | — | — |
 | B-17 | The real checkpoint is poorly calibrated for yes/no moderation questions; the original `noul` set scored every ad as spam. Fixed with a `choice` category question (see §1). | Clean copy can still be flagged (e.g. copy that mentions earning money, or an advertiser with prior rejections), but an admin can override. | Covered by `pnpm laya:bench`; tune the advisory 85 band against a larger labelled set. |
 | B-18 | The multilingual checkpoint is badly calibrated for the ad/task prompts: most clean non-English ads score as fraud. | An advisory flag would still send legitimate non-English advertisers to manual review. | Mitigated: non-English verdicts are advisory and forced to `needs_review` (`non_english_review`). A better prompt or a language-specific calibration set is still needed before trusting them. |
 | B-19 | ~~Referral qualification read the spendable balance.~~ Fixed: it now sums lifetime `ad_revenue_share` ledger credits only, so promotional credits and withdrawals cannot qualify or disqualify a referral. A gross-margin floor also requires the platform's share of that spend to cover the bonus. | — | Covered by `pnpm test` (2 checks) and `pnpm smoke` referral vesting. |
-| B-20 | Referral funding is a gross-margin floor, not a costled P&L; the $1.00 threshold is below the spec's $3.90 illustration and no operating-cost reserve exists. | Rewards remain thin and could become liabilities as volume grows. | Phase 5: make the threshold and cost reserve configurable, add explicit funded/payable states, and net reversals before qualification. Do not raise or pay out without a product decision. |
+| B-20 | ~~Referral funding was a gross-margin floor with a $1.00 threshold and no cost model.~~ Fixed 2026-12-04: starter bonuses and the tiered referrer bonus vest at $5.00 of the user's verified ad earnings, and `packages/shared/src/economics.ts` costs every milestone checkpoint against the platform's 45% share with a $0.50 minimum margin. | Hosting and operating costs are still outside the model (the $0.50 margin is gross). | Add an operating-cost reserve once hosting costs are known; add explicit funded/payable states. |
+| B-22 | Live pill, 2026-12-03 (headless Chromium, signed out): ChatGPT, Claude and DeepSeek block headless browsers, so they were not exercised; bot detection was deliberately not bypassed. | Three of five adapters unverified live. | Re-test in a real, signed-in Chrome with the unpacked extension. |
+| B-23 | Gemini: the pill mounts ~78 px off its anchor and jumps on scroll; `message-actions` matches ~85 ms after submit, so `wait_time_only` closes almost at once; hover-hold fails because `pending-request` detaches. Persist mode does earn at ~5 s, with flicker. | Gemini wait-only views rarely verify. | Scope the end signal to `model-response message-actions` (or require output / a stop button first); re-anchor on scroll. |
+| B-24 | Grok (signed out): the pill sits ~52 px off; persist and hover-hold work. Behind the sign-up wall, `wait_time_only` earns, rotates, and earns again. | Possible double earning on a page with no real generation. | Require a real response node before starting the wait timer. |
+| B-25 | Extension: `onPromptSubmitted` awaits `adPromise` without a bound, and `ad-cache.ts` `serial()` can deadlock when `take_ad` re-enters through `pruneAdServeHistory`. | A stuck queue silently stops ads on that tab. | Race `adPromise` against a timeout; call the unserialised prune inside `take_ad`. |
+| B-26 | Dev only: client-side navigation logs "This library called use() to suspend in a previous render but did not call use() when it finished" (React 19 + TanStack Start code splitting). Seen on mouse and keyboard navigation alike, not on full loads. | Console noise in dev only: the production build (`pnpm start`) logged no console errors on the same mouse and `g`-key navigations. | Recheck after the next TanStack Start upgrade. |
+| B-27 | ~~Extension sign-in said "Could not reach the MeanTime server" while the API was up.~~ Fixed 2026-12-06: a server URL outside the build's grants (`127.0.0.1:3001`, the web port) was blocked by the popup CSP before any request left, and any unmapped HTTP status reused the same text. The server field now accepts only granted origins, a stale saved URL falls back to the default, and 5xx / other statuses get their own message. A dev build with `https://api.meantime.tech` saved (granted, but not running) failed the same way, so the dev-build error now names the URL it tried and opens Server settings. | — | Verified with the unpacked dev build in headless Chromium (default, rejected and stale URLs). |
+| B-28 | ~~Clicking a chart drew the browser's black focus rectangle (Recharts focuses its layer), and fields mixed outlines, 5px offsets and differing rings.~~ | — | Fixed 2026-12-06: only keyboard focus draws an outline; every text field and select uses the `#10b98166` border + `3px #10b9810f` ring and wrapped fields ring their box, in the web app, popup and depiction page. Checked by clicking every field on 15 routes and the radar in headless Chromium, dark and light. |
+| B-29 | ~~Extension sign-in still said "Could not reach the MeanTime server at https://api.meantime.tech" after B-27.~~ Fixed 2026-12-06: development builds granted the live API as well as `localhost:3001`, so a live URL saved in the popup stayed valid and kept a local build pointed at a server that is not running. A development build now grants only the local API (or its `WXT_API_BASE`), so the saved live URL is ignored and replaced by `localhost:3001` on the next sign-in. | — | Verified with the unpacked dev build in headless Chromium: with the live URL saved, the popup shows `http://localhost:3001` and a made-up account gets "Email or password is incorrect." from the local API. |
+| B-30 | ~~The admin console's address repeated itself: `admin.localhost:3000/admin`, `admin.meantime.tech/admin`.~~ Fixed 2026-12-06: the console is the admin host's root. A router `rewrite` (`apps/web/src/router.tsx`) reads `/` on an `admin.` host as the `/admin` route and writes it back as `/`; sections are `/?section=…`. Old `/admin` links redirect to `/` in the dev middleware and Caddy. | — | Verified on the dev server: curl for the redirects, and headless Chromium with a stubbed API for the page, the `/?section=…` links and no hydration errors. The Caddyfile was not run: Caddy is not installed here. |
 | B-21 | ~~The ad widget has no visible "Ad · MeanTime" badge.~~ Fixed: restored a compact 9px mono uppercase "Ad" badge (`.mt-badge`) alongside the headline inside the widget's closed Shadow DOM. Sighted users see an unambiguous "Ad" indicator, fully satisfying invariant §3.13 without consuming an extra row. | — | Covered by Playwright E2E and extension build. |
 
 ---
@@ -698,7 +919,8 @@ A demo is considered working when:
 - [x] An advertiser can sign in, create a campaign, and see analytics.
 - [x] A referral link lands on sign-up with the code and is attributed at
       registration (subject to the self-referral network check). Verified by
-      `pnpm smoke`: attribution, $1.00 vesting, and the $0.50 bonus posted.
+      `pnpm smoke`: attribution, the $5.00 vest, and the tiered referrer bonus
+      posted.
 - [x] A payout request is gated by $5.00 and returns a trust verdict.
 - [x] No raw IP or prompt text is stored.
 - [x] `pnpm typecheck` and `pnpm build` pass.
@@ -715,7 +937,8 @@ A demo is considered working when:
       accept/dismiss controls, server-side targeting filter.
 - [x] Referral funding: advertising-revenue-only qualification, gross-margin
       floor, lifecycle timestamps, reversal netting.
-- [x] Milestones: progress from verified views, claim flow, physical rewards
+- [x] Milestones: progress from verified ad earnings (was verified views until
+      2026-12-04), claim flow, physical rewards
       seeded `paused`; admin review and fulfillment.
 - [x] Advertiser intelligence: honest reach estimate, hourly delivery,
       recommendations, sample-aware A/B experiment.
@@ -742,12 +965,308 @@ A demo is considered working when:
   - Enhanced electrical power and luminance: 42 strands, multi-octave harmonic micro-arcs, deeper emerald ambient bloom (blur 34-44), and crisp luminous center filaments.
   - Performance pass without visual change: six harmonics are sampled once per frame and shared across all strands via angle addition, gradient objects are cached per style, and each strand path is built once for both glow and filament strokes. Geometry matches the previous curve to <1e-10 px; a 40-frame geometry benchmark improved ~26x.
 
+- [x] Public vs member navbar, docs site, and dev/prod modes (2026-12-03):
+  - Visitor navbar: Insights, Reward path, Extension, Simulator, Docs, plus
+    "For brands" / "Sign in" / "Get started" CTAs. Member navbar unchanged
+    in shape; nothing renders until the stored session is checked.
+  - `apps/docs`: Astro Starlight site (15 pages: start, earning,
+    advertisers, platform) themed to the design system; `infra/Caddyfile`
+    serves it at `docs.meantime.tech` next to the app and API subdomains.
+  - `VITE_APP_MODE` / `WXT_APP_MODE` / `APP_MODE`: production hides dev
+    badges, sample analytics, the example campaign, admin shortcut and
+    console diagnostics; the API stops printing email links and drops
+    localhost CORS. `TRUST_PROXY` added for the proxy.
+  - Home hero teaser reads real milestones from `/public/rewards`.
+  - UI consistency pass: impression ledger and task center moved onto
+    `.panel` / `PageHeader`, referral empty state, upload label spacing,
+    readable task errors, `money()` truncation, Insights read time.
+  - Route pages import directly instead of `lazyRouteComponent`, removing a
+    React 19 `use()` hydration error in dev; chunks are still split.
+
+- [x] Full-width ad pill, advertiser logos, and one pill everywhere (2026-12-03):
+  - Pill (`PILL_CSS`) spans its container in every placement, with a 12px
+    radius and a 36px logo tile (32px at ≤480px, where the CTA drops to its
+    own row).
+  - Optional advertiser logo: `campaigns.logo_data_url` (migration `0010`),
+    `AD_LOGO` + `sniffLogoDataUrl` / `adLogoSchema` (PNG/JPEG/WebP magic
+    bytes, ≤24 KB, never SVG). The studio re-encodes uploads to a 128px square
+    in the browser and the API re-checks them. Variants share the logo. An
+    edit that omits the logo keeps it, `null` clears it, and every edit
+    returns the campaign to review.
+  - Extension tile renders the logo only when `isSafeLogoSrc` passes and falls
+    back to the link monogram on a load error (host-page CSP).
+  - The same `AdBox` / `PILL_CSS` now renders on the landing hero,
+    `/extension`, the simulator, the campaign studio, the admin live queue
+    (with the logo, so reviewers check it by eye) and the auth aside.
+  - Completion shows a short toast at the chat container edge ("Ad view
+    complete", "Answer arrived first", "Ad dismissed", …) instead of an
+    "earned" section; the real extension only fades the pill.
+  - Demo chat: the three starter prompts have pinned replies; anything else
+    gets one generic reply. Picking another host only recolours the chat
+    (`data-platform` skins for ChatGPT, Claude, Gemini, DeepSeek, Grok).
+  - Simulator lab: 8 scripted scenarios with an expected-vs-actual run log,
+    platform / campaign / variant / pill-theme pickers, a custom ad with a
+    logo and view length, a response-speed slider, and reset.
+  - 7 new unit tests (logo sniffing and schema, `isSafeLogoSrc`,
+    `adMonogram`, pinned vs generic demo replies).
+
+- [x] Prepaid advertiser funding, visual admin deck, sealed shipping (2026-12-04):
+  - `advertiser_fund_requests` (migration `0011`): the studio's funds strip
+    issues an `MT-XXXXXXXX` reference (at most 5 pending, $10–$100k, 10/hour);
+    the advertiser pays outside the system; an admin approves with a bank
+    receipt reference, which posts `advertiser_deposit` (`platform:cash` →
+    `advertiser:{id}`) in the same transaction as the status change.
+  - Spend is enforced: prefetch skips campaigns whose advertiser balance,
+    less the CPI of every in-flight lease, cannot cover one more view, and
+    settlement locks the advertiser row and refuses with
+    `advertiser_funds_exhausted` when the balance is short.
+  - `/admin` live queue is a one-sheet-per-item deck (J/K to move,
+    verdict/risk bars, reserve-health strip) for campaigns, variants, tasks,
+    insights, top-ups, payouts and merch claims; the connect panel spans the
+    full width. Production uses it, not only the demo.
+  - Merch shipping: structured address (`shippingAddressSchema`) sealed with
+    AES-256-GCM (`SHIPPING_ENCRYPTION_KEY`, claim id as AAD); only the
+    country stays in plain text. The admin reveal is a separate, rate-limited,
+    audited (`admin_shipping_revealed`), `no-store` call that the deck hides
+    again after 60 s; the sealed copy is deleted on fulfil or reject. Claims
+    fail closed with `shipping_unavailable` when no key is set.
+  - `FUNDING_INSTRUCTIONS` env var (literal `\n` becomes a line break) is
+    shown to the advertiser with the reference.
+  - Smoke suite gained fund-request checks (create, cap, approve credits the
+    ledger once, reject/cancel never do).
+
+- [x] Pay after approval, CPM pricing, in-app notifications (2026-12-04):
+  - `/advertiser` "Request failed (401)": the portal loads campaigns, funds
+    and insights in parallel, and each request that met an expired access
+    token presented the same single-use refresh token; all but the first were
+    refused and the session was cleared. Rotation is now shared in flight, a
+    request that finds an already-rotated pair reuses it, and a session that
+    is truly gone signs the page out instead of showing an error.
+  - Pay after approval: campaigns are built and approved with no balance;
+    approval sets `active` and serving still waits for funds. The studio shows
+    "Approved · pay to go live" with a "Pay to go live" button, and
+    `?pay=<campaignId>` opens the funds form tied to that campaign.
+    `POST /advertiser/funds` takes an optional own `campaignId`
+    (`advertiser_fund_requests.campaign_id`, migration `0012`).
+  - Funds form: two numbered steps (amount with a typed `$` field, the
+    views it buys at the campaign's CPM, then quick picks; payment method),
+    a campaign chip, a "What happens next" list, and an issued-reference panel
+    that says to put the `MT-` code in the payment memo. The confusing
+    "Your payment reference (optional)" field is gone from the UI.
+  - Pricing matches a CPM bid: presets $2.00 / $2.50 / $5.00 per 1,000
+    verified views (default $2.50, i.e. $0.0025 a view, stored per view in
+    `cpi_micro`), a $1.00 CPM floor for a 5 s view, and bid-weighted delivery
+    explained in the studio.
+  - Notifications (`notifications` table, migration `0012`): 13 kinds written
+    in the same transaction as the admin decision (funds, campaign review,
+    payouts, tasks, rewards); `/me/notifications` and
+    `/advertiser/notifications` (+ `/read`); a navbar bell that polls every
+    60 s while visible. Email stays only for verification and password reset.
+  - Reward-path product photos ship with the app as `public/rewards/*.webp`
+    (≤60 KB each) instead of loading from a remote image host.
+  - Removed the "Sample creative console · dev mode" label from the studio.
+  - `/admin/queue` no longer joins `campaigns` twice.
+  - Studio header actions wrap at narrow widths.
+  - Smoke suite: notification and campaign-linked fund checks (48 checks).
+- [x] Pause controls and docs on the web dev server (2026-12-04):
+  - Advertisers pause and resume an approved campaign from the studio
+    (`POST /advertiser/campaigns/:id/pause` / `/resume`, 409 `invalid_status`
+    otherwise). Budget, bid, creatives and review status are kept; resuming
+    needs no new review.
+  - Settlement refuses a view whose campaign is no longer `active` or
+    `exhausted` (`campaign_not_running`), so a paused or pulled campaign is
+    not charged for an ad that was already on screen, and a late view can no
+    longer flip a paused campaign back to `active`.
+  - The extension popup front and the web demo popup show the pause options
+    (5 / 10 / 15 min, 1 h, until browser restart, until turned back on), the
+    time left, and a one-click resume.
+  - `pnpm dev` serves the docs at `localhost:3000/docs` (`apps/web/docs-dev.ts`
+    runs `astro build` with `DOCS_BASE=/docs`, serves the output, rebuilds on
+    save and reloads open tabs). The standalone docs server stays on :3002.
+
+- [x] Reward pricing and the brand-tasks docs (2026-12-04):
+  - `packages/shared/src/economics.ts` models the starter cost: $0.50 welcome,
+    $0.50 to a referred user, and the referrer's tiered bonus ($0.50 / $0.40 /
+    $0.30, then $0.20), costed at the $0.50 first tier. All of it vests once
+    the new user has earned $5.00 from verified ads; a payout request no longer
+    unlocks pending bonuses.
+  - At $5.00 earned the advertiser has spent ~$9.09 and the platform keeps
+    ~$4.09 (45% of spend, not of the user's share). Every milestone checkpoint
+    must keep at least $0.50 after starter bonuses and the rewards so far.
+  - Milestones are now thresholds of ad earnings (migration 0013,
+    `required_earnings_micro`): stickers $5 (cost $1), T-shirt $25 (cost $15),
+    hoodie $75 (cost $42). Margins $1.59 / $2.95 / $1.86. A $50 hoodie would
+    need a landed cost of at most $22.91. Tasks and bonuses don't count.
+  - `GET /admin/milestones`, `POST /admin/milestones/:id/pricing`, and the
+    status route refuse a loss-making live plan with 409
+    `milestone_unprofitable`. `pnpm db:seed` reprices rows still at 0.
+  - Docs: rewards page rewritten with the maths; new Tasks page, including
+    planned brand-set tasks paid 55% to the user / 45% to the platform.
+  - Smoke: tiered referral, the $5 vest, and the milestone margin guard.
+  - Dashboard ring labels round to whole percent (they overflowed with
+    values such as 14.2857%).
+
+- [x] Card and Nepal payment rails (2026-12-04):
+  - Card top-ups through Stripe Checkout (`POST /advertiser/funds/checkout`),
+    REST over `fetch`, no SDK. Only the signed `POST /webhooks/stripe` credits
+    the balance (`approveFundRequest`, idempotent); the success redirect does
+    not. Expired or failed sessions cancel the request; stale ones are swept;
+    amount/currency mismatches and unmatched paid sessions are logged
+    critical. Optional card fee (`STRIPE_FEE_BPS` / `STRIPE_FEE_FIXED_CENTS`)
+    is a separate checkout line and is never credited. Open card checkouts
+    are kept out of the admin queue.
+  - Nepal QR top-ups: a static eSewa / Khalti / Fonepay QR
+    (`NEPAL_QR_IMAGE_URL`, file in `apps/web/public/funding/`) with the rupee
+    amount fixed at `NPR_PER_USD` when the request opens. The advertiser marks
+    it paid with the wallet transaction id (`POST /advertiser/funds/:id/paid`);
+    an admin confirms against the wallet statement. No merchant account.
+  - eSewa and Khalti payout destinations keyed by the 10-digit mobile number
+    (`normalizeNepalWalletId`, uniqueness as for other wallets). Payouts debit
+    USD; the admin queue shows the rupee amount to send.
+  - Each rail appears only when its env is set (`GET /advertiser/funds`
+    `rails`). Migration `0014`: new enum values, `processor_session_id`
+    (unique), `surcharge_micro`, `local_amount_minor`, `local_currency`,
+    `paid_reported_at`.
+  - Fixed on the way: a bank-account withdrawal sent an empty address and was
+    always refused; payout history labelled every request with the user's
+    current preferred method instead of the destination it was paid to;
+    the API's error handler is now set before any route, because the webhook's
+    raw-body scope (`await app.register`) built earlier routes with Fastify's
+    default handler and a zod validation error came back as 500, not 400.
+
+- Light mode, type and admin host (2026-12-05):
+  - Light mode for the web app: a sun/moon toggle in every navbar, stored
+    choice or the system setting, no flash on load. The palette is generated
+    at build time by `apps/web/light-theme.js` (PostCSS, OKLCH remap of every
+    literal colour); charts, maps and the hero canvas use CSS variables or
+    their own light palette. Web pill previews follow the site mode.
+  - Type: body 15px (was 14px), every stylesheet size raised about one pixel
+    (nothing under 8.5px), Tailwind `xs`/`sm`/`base` raised to 13/15/16px;
+    Inter's optical-size axis and grayscale antialiasing in dark mode.
+  - Removed filler copy: the landing page's "Interactive preview", "01 — 03"
+    section index and closing tagline, and the footer's extra note.
+  - The profile menu no longer links to the admin console.
+  - `admin.meantime.tech`: Caddy serves only `/admin` from the web process
+    there, redirects `meantime.tech/admin` to it, and marks it `noindex`; the
+    console has a slim shell, and `api.ts` maps the admin host to
+    `api.meantime.tech`. `VITE_ADMIN_URL` / `VITE_SITE_URL` added.
+  - Local admin host: the web dev server serves the console on
+    `admin.localhost:3000` (`apps/web/admin-host-dev.ts`), redirecting
+    `localhost:3000/admin` there and other admin-host pages back; the console
+    brand links to the site host, worked out in the browser.
+
+- Input convenience round (2026-12-05):
+  - Typed exact values: `NumberField` (`components/NumberField.tsx`) reads
+    "$1,250" or "12.5", commits on Enter or blur, clamps and rounds, and
+    Escape reverts. The bid (studio, landing page, analytics), the studio
+    daily cap and the analytics caps get a box after the + button
+    (`RangeStepper exact`); the studio total cap is a
+    `NumberField` whose − / + move by one day's cap. Shift with − / + or
+    ↑ / ↓ moves ten steps. Steps follow a grid from the field's `anchor`
+    (the slider's start, or 0 for the total cap), so $700 + $100 is $800,
+    not the $701 a grid from the $1 floor gave. The daily cap figure shows
+    thousands separators ("$1,500").
+  - Copy buttons (`components/CopyButton.tsx`) on the funds `MT-` reference,
+    the deck's fund and payer references and payout destinations. None on
+    the audited merch address reveal.
+  - Studio draft (`lib/studio-draft.ts`): an unsaved new campaign is kept in
+    `localStorage` for 30 days and restored with a Discard action. Switching
+    campaigns, starting a new one and signing out ask before dropping edits.
+    Leaving the page with unsaved edits to a saved campaign is confirmed
+    (router blocker + beforeunload). Signing out clears the draft.
+  - Analytics remembers the last campaign viewed (`mt_analytics_campaign`)
+    unless `?campaign=` names one.
+
+- Feedback round: sliders, analytics, funds, console, studio, rewards (2026-12-05):
+  - Every range slider (studio bid and view length, landing-page bid,
+    simulator duration and response speed) is a `RangeStepper`
+    (`components/RangeStepper.tsx`): − and + buttons step by the slider's
+    step, hold to repeat, clamp to the range, and keep the keyboard behaviour
+    of the native input.
+  - Analytics quick edit: pause or resume the selected campaign and change
+    its bid, daily limit and total limit in place
+    (`PATCH /advertiser/campaigns/:id/settings`, no re-review). **Edit
+    creatives** deep-links to the studio with `?campaign=<id>` preselected.
+  - Funds: the form is four steps (Amount, How to pay, Pay, Status), each
+    rail says what it asks and how long the credit takes, and every request
+    has a status timeline. A rejected or cancelled request shows its reason
+    (`GET /advertiser/funds` returns `reason`; the notification carries the
+    reviewer's note). The admin fund card has a statement checklist and a
+    "Credit $X to {company}" button; rejecting a top-up needs a note, in the
+    console and in the API (400 `reason_required`).
+  - Admin workspace: the console is a third workspace with section links
+    (Queue, Funds, Payouts, Campaigns, Tasks, Insights, Merch; review keys
+    see the four content sections), a session countdown, **Lock** and a link
+    back to the site. Entering a key opens an 8-hour operator session
+    (`lib/operator-session.ts`); a 401 ends it, a 403 does not. While it is
+    open the site's workspace menu offers **Admin console** (an **Admin**
+    nav link below 850 px), driven by the expiry-only `mt_operator_until`
+    cookie, or locally by the dev server's `/__operator-flag`.
+  - Studio: add and remove A/B variants up to three creatives, a daily cap
+    plus an optional total cap, and a weekly forecast shown as a range of
+    verified views with the assumptions spelled out (it replaced the single
+    "$10 buys 70,000 views" figure, which read as a promise). The high end
+    is daily cap × 7 (limited by the remaining total cap) at the bid; the low
+    end is a quarter of that (`FORECAST_LOW_SHARE`). Removing a variant
+    (`DELETE /advertiser/campaigns/:id/variants/:variantId`) takes effect on
+    a live campaign without review; its past views stay in analytics. The
+    total cap reuses the existing `total_budget_micro` column, so there is no
+    migration. The studio's sub-650 px `.targeting-dock` rule in
+    `studio.css` overrides `responsive.css` and could be folded into it.
+  - Rewards read as free gifts: nothing is deducted from the balance, and
+    the dotted path fills green up to a "You are here" marker.
+
 ### Remaining gaps after v0.2
 
-- Physical reward fulfillment and unit economics are not verified; milestones
-  stay `paused` until an operator activates them.
-- No browser/Chrome is available in this environment, so web routes and the
-  extension were built and typechecked but not visually exercised.
+- Physical reward fulfillment is not verified; milestones stay `paused` until
+  an operator activates them through the admin API. There is no admin UI for
+  milestone pricing or status yet.
+- Web routes are now screenshot-audited with headless Chromium at 1440 and
+  390 px (dev and production builds); the extension still has not been loaded
+  in Chrome.
+- `infra/Caddyfile` has not been validated with a Caddy binary, including the
+  new `admin.meantime.tech` block.
+- Light mode is generated, not hand-tuned per page: check new pages in both
+  modes, and keep TSX colours on the CSS variables (DESIGN-SYSTEM.md §2.6).
 - No automated web or extension interaction test suite.
-- Payout processor settlement and per-reviewer accounts remain out of scope.
+- Payout processor settlement stays out of scope (manual payouts at launch).
+  Operators sign in with key + authenticator, but have no names.
 - Task-proof image contents still require human review (Laya is text-only).
+- Advertiser logos are not seen by Laya; an admin checks each one in the live
+  queue preview.
+- Card top-ups settle through Stripe, but QR and bank top-ups are credited by
+  hand: there is no bank feed or wallet-statement matching of `MT-`
+  references, and `NPR_PER_USD` is a static rate the operator updates. Stripe
+  does not onboard Nepal-registered businesses; the card rail needs an entity
+  in a supported country. Refunds go through the Stripe dashboard and are not
+  mirrored in the ledger.
+- A personal eSewa / Khalti QR used to take business payments may breach the
+  wallet's terms; use a merchant or Fonepay business QR once registered.
+- eSewa / Khalti payouts are sent by hand in rupees; there is no wallet payout
+  API integration.
+- Operator sessions are server-side since 2026-12-05: an 8-hour token from
+  key + TOTP, revocable, and the console keeps only that token (never the
+  key) in the admin origin's localStorage. Any script running on that origin
+  can still read the token, worth at most 8 hours. The keys themselves never
+  expire; key rotation is in the "Rotating secrets" runbook.
+- Operator authenticators are trust on first use: whoever signs in first with
+  a fresh key enrols its authenticator. The enrolment is audited and emailed
+  to `OPS_ALERT_EMAIL`; an unexpected one means the key leaked.
+- Rotating `MFA_ENCRYPTION_KEY` makes every sealed authenticator secret
+  unreadable; there is no re-seal step, so it means resetting every factor.
+- The local `/__operator-flag` is one flag per dev server, shared by every
+  browser that reaches it; it holds an expiry time only, never a key.
+- The admin section list is defined twice (`Layout.tsx` and
+  `AdminLiveQueue.tsx`); keep them in step or move it to one module.
+- A lease issued while the balance covered it can still fail settlement if the
+  advertiser ran dry in between (`advertiser_funds_exhausted`); the user is
+  not paid for that view. Accepted over over-spending a prepaid balance.
+- `SHIPPING_ENCRYPTION_KEY` has no rotation tooling: changing it makes open
+  claims' addresses unreadable, so drain pending merch claims first.
+- Notifications are polled (60 s), not pushed, and there is no email fallback
+  for status changes: someone who never opens the app will not see that a
+  campaign was approved or a payout paid. There is no retention job for old
+  notifications yet.
+- The admin overview's "Advertiser prepaid" can be negative on databases with
+  advertisers that spent before prepaid enforcement (seed / smoke data); there
+  is no tool to write that legacy overdraft off.

@@ -9,21 +9,32 @@ import {
   type TelemetryBatchResponse,
   type TelemetryEventResult,
 } from "@meantime/shared";
-import { adLeases, campaigns, impressions, telemetryBatches } from "@meantime/shared/db";
+import {
+  adLeases,
+  advertisers,
+  campaignVariants,
+  campaigns,
+  impressions,
+  telemetryBatches,
+} from "@meantime/shared/db";
 import type { AppContext } from "../context.js";
 import { requireUser } from "../context.js";
-import { ACCOUNTS, postTransfer } from "../ledger.js";
+import { ACCOUNTS, balanceOf, postTransfer } from "../ledger.js";
 import { analyzeCadence, type CadenceFinding } from "../fraud/cadence.js";
 import { logFraud } from "../fraud/trust.js";
 import { clusterForIp } from "../geo.js";
-import { maybeQualifyReferral } from "../referrals.js";
+import {
+  maybeQualifyReferral,
+  maybeVestStarterBonuses,
+  qualifyingAdvertisingEarningsMicro,
+} from "../referrals.js";
 import { rateLimit } from "../rate-limit.js";
 
 export async function telemetryRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post("/telemetry/batch", async (req, reply) => {
     const auth = requireUser(req, reply, ctx.env.JWT_SECRET);
     if (!auth?.userId) return;
-    if (!rateLimit(req, reply, "telemetry", 30, 60_000, auth.userId)) return;
+    if (!(await rateLimit(req, reply, "telemetry", 30, 60_000, auth.userId))) return;
     const userId = auth.userId;
 
     const batch = telemetryBatchSchema.parse(req.body);
@@ -66,7 +77,9 @@ export async function telemetryRoutes(app: FastifyInstance, ctx: AppContext) {
     let flagged = 0;
 
     for (const event of batch.events) {
-      const result = await processEvent(ctx, userId, batchRow.id, event, criticalFindings, geoCluster);
+      const result = await processEvent(
+        ctx, userId, auth.deviceId ?? batch.deviceId, batchRow.id, event, criticalFindings, geoCluster,
+      );
       results.push(result);
       if (result.status === "verified") accepted++;
       if (result.status === "flagged") flagged++;
@@ -83,6 +96,17 @@ export async function telemetryRoutes(app: FastifyInstance, ctx: AppContext) {
         severity: f.severity,
         rule: f.rule,
         detail: f.detail,
+      });
+    }
+
+    // One row per batch, not per event: a copied token replays many leases.
+    const foreignLeases = results.filter((r) => r.reasons.includes("lease_device_mismatch")).length;
+    if (foreignLeases > 0) {
+      await logFraud(ctx.db, {
+        userId,
+        severity: "warning",
+        rule: "lease_device_mismatch",
+        detail: { leases: foreignLeases, deviceBound: auth.deviceId !== undefined },
       });
     }
 
@@ -108,6 +132,7 @@ export async function telemetryRoutes(app: FastifyInstance, ctx: AppContext) {
 async function processEvent(
   ctx: AppContext,
   userId: string,
+  deviceId: string,
   batchId: string,
   event: ImpressionEvent,
   batchCriticalFindings: CadenceFinding[],
@@ -131,6 +156,14 @@ async function processEvent(
     reasons.push("lease_user_mismatch");
     return { impressionId: event.impressionId, status: "rejected", earnedMicro: 0, reasons };
   }
+  // A lease is bound to the device it was issued to. Checked before the claim
+  // so a token copied to another device cannot even burn the lease. The device
+  // is resolved as prefetch resolved it: the token's device row when it has
+  // one, otherwise the client's own id, which is all prefetch had to sign.
+  if (lease.did !== deviceId) {
+    reasons.push("lease_device_mismatch");
+    return { impressionId: event.impressionId, status: "rejected", earnedMicro: 0, reasons };
+  }
 
   // Single-use enforcement is the DB row itself. Redis would only be a cache:
   // marking it first can reject a lease whose DB write never happened.
@@ -138,7 +171,12 @@ async function processEvent(
     .update(adLeases)
     .set({ consumedAt: new Date(), consumedImpressionId: event.impressionId })
     .where(and(eq(adLeases.id, lease.lid), isNull(adLeases.consumedAt)))
-    .returning({ campaignId: adLeases.campaignId });
+    .returning({
+      campaignId: adLeases.campaignId,
+      variantId: adLeases.variantId,
+      cpiMicro: adLeases.cpiMicro,
+      durationSec: adLeases.durationSec,
+    });
 
   const claimedRow = claimed[0];
   if (!claimedRow) {
@@ -150,11 +188,15 @@ async function processEvent(
     return { impressionId: event.impressionId, status: "rejected", earnedMicro: 0, reasons };
   }
   const campaignId = claimedRow.campaignId;
+  // The lease row is the record of what was served. Leases minted before it
+  // carried these fall back to the signed payload, then to the campaign.
+  const leaseDurationSec = claimedRow.durationSec ?? lease.dur ?? CAMPAIGN_DURATION.DEFAULT_SEC;
+  const leaseVariantId = claimedRow.variantId;
   if (campaignId !== lease.cid) {
     reasons.push("lease_campaign_mismatch");
     await persist(
       ctx, batchId, userId, event, lease.lid, "rejected", reasons, 0n, campaignId, geoCluster,
-      lease.dur ?? CAMPAIGN_DURATION.DEFAULT_SEC,
+      leaseDurationSec,
     );
     return { impressionId: event.impressionId, status: "rejected", earnedMicro: 0, reasons };
   }
@@ -170,7 +212,7 @@ async function processEvent(
   // a 2-second requirement against a 15-second campaign. The 5s fallback
   // only exists for legacy leases minted before `dur` was signed into the
   // payload, and fails closed to the default duration.
-  const requiredMs = (lease.dur ?? CAMPAIGN_DURATION.DEFAULT_SEC) * 1_000;
+  const requiredMs = leaseDurationSec * 1_000;
   const viewableEnough = event.cumulativeVisibleMs >= requiredMs;
   if (!viewableEnough) reasons.push("below_threshold");
   if (batchCriticalFindings.length > 0) reasons.push(...batchCriticalFindings.map((f) => f.rule));
@@ -185,7 +227,7 @@ async function processEvent(
   if (!verified) {
     await persist(
       ctx, batchId, userId, event, lease.lid, status, reasons, 0n, campaignId, geoCluster,
-      lease.dur ?? CAMPAIGN_DURATION.DEFAULT_SEC,
+      leaseDurationSec,
     );
     return { impressionId: event.impressionId, status, earnedMicro: 0, reasons };
   }
@@ -200,11 +242,34 @@ async function processEvent(
       .for("update")
       .limit(1);
     if (!campaign) return { ok: false as const, reason: "campaign_missing" };
+    // A lease outlives the campaign state it was issued under: the advertiser
+    // may pause, or an admin may pull, the campaign while the ad is on screen.
+    // Only a running campaign pays. `exhausted` still settles here because the
+    // budget checks below decide it, and prefetch revives it the next day.
+    if (campaign.status !== "active" && campaign.status !== "exhausted") {
+      return { ok: false as const, reason: "campaign_not_running" };
+    }
 
+    // A withdrawn creative stops paying: an admin pulled that copy, so a view
+    // of it is not something the advertiser should be charged for.
+    if (leaseVariantId) {
+      const [variant] = await tx
+        .select({ decision: campaignVariants.moderationDecision })
+        .from(campaignVariants)
+        .where(and(eq(campaignVariants.id, leaseVariantId), eq(campaignVariants.campaignId, campaign.id)))
+        .limit(1);
+      if (variant?.decision !== "auto_approved") {
+        return { ok: false as const, reason: "variant_withdrawn" };
+      }
+    }
+
+    // Charge the price the view was served at. A bid changed after prefetch
+    // must not reprice views already on screen; legacy leases use the bid.
+    const priceMicro = claimedRow.cpiMicro ?? campaign.cpiMicro;
     const today = new Date().toISOString().slice(0, 10);
     const spentToday = campaign.spendDate === today ? campaign.spentTodayMicro : 0n;
-    const nextTotal = campaign.spentTotalMicro + campaign.cpiMicro;
-    const exceedsDaily = spentToday + campaign.cpiMicro > campaign.dailyBudgetMicro;
+    const nextTotal = campaign.spentTotalMicro + priceMicro;
+    const exceedsDaily = spentToday + priceMicro > campaign.dailyBudgetMicro;
     const exceedsTotal =
       campaign.totalBudgetMicro !== null && nextTotal > campaign.totalBudgetMicro;
     if (exceedsDaily || exceedsTotal) {
@@ -217,8 +282,23 @@ async function processEvent(
       return { ok: false as const, reason: "campaign_budget_exhausted" };
     }
 
-    const earnedMicro = (campaign.cpiMicro * BigInt(REVENUE_SHARE.USER_BPS)) / 10_000n;
-    const platformMicro = campaign.cpiMicro - earnedMicro;
+    // Prepaid funding: lock the advertiser row so views on two of their
+    // campaigns cannot both spend the last cent, then require the ledger
+    // balance to cover this view. Prefetch already reserves leased views
+    // against the balance, so this only trips on a genuine shortfall.
+    await tx
+      .select({ id: advertisers.id })
+      .from(advertisers)
+      .where(eq(advertisers.id, campaign.advertiserId))
+      .for("update")
+      .limit(1);
+    const funded = await balanceOf(tx, ACCOUNTS.advertiser(campaign.advertiserId));
+    if (funded < priceMicro) {
+      return { ok: false as const, reason: "advertiser_funds_exhausted" };
+    }
+
+    const earnedMicro = (priceMicro * BigInt(REVENUE_SHARE.USER_BPS)) / 10_000n;
+    const platformMicro = priceMicro - earnedMicro;
 
     // Idempotency gate: the client UUID is the primary key. A duplicate event
     // (even one carrying a different valid lease) cannot credit twice.
@@ -230,7 +310,7 @@ async function processEvent(
         leaseId: lease.lid,
         userId,
         campaignId,
-        variantId: lease.vid ?? null,
+        variantId: leaseVariantId,
         waitingSessionId: event.waitingSessionId ?? null,
         rotationIndex: event.rotationIndex ?? 0,
         platform: event.platform,
@@ -241,7 +321,7 @@ async function processEvent(
         cumulativeVisibleMs: Math.round(event.cumulativeVisibleMs),
         hoverMs: Math.round(event.hoverMs ?? 0),
         hoverIntentional: event.hoverIntentional ?? false,
-        durationSec: campaign.durationSec ?? lease.dur ?? CAMPAIGN_DURATION.DEFAULT_SEC,
+        durationSec: leaseDurationSec,
         geoCluster,
         earned: true,
         earnedMicro,
@@ -257,7 +337,7 @@ async function processEvent(
       entryType: "advertiser_spend",
       from: ACCOUNTS.advertiser(campaign.advertiserId),
       to: ACCOUNTS.platformFloat,
-      amountMicro: campaign.cpiMicro,
+      amountMicro: priceMicro,
       referenceType: "impression",
       referenceId: event.impressionId,
     });
@@ -278,7 +358,7 @@ async function processEvent(
       referenceId: event.impressionId,
     });
 
-    const nextSpentToday = spentToday + campaign.cpiMicro;
+    const nextSpentToday = spentToday + priceMicro;
     const isExhausted =
       nextSpentToday >= campaign.dailyBudgetMicro ||
       (campaign.totalBudgetMicro !== null && nextTotal >= campaign.totalBudgetMicro);
@@ -287,15 +367,18 @@ async function processEvent(
       .update(campaigns)
       .set({
         spentTodayMicro: nextSpentToday,
-        spentTotalMicro: campaign.spentTotalMicro + campaign.cpiMicro,
+        spentTotalMicro: nextTotal,
         spendDate: today,
         status: isExhausted ? "exhausted" : "active",
         updatedAt: new Date(),
       })
       .where(eq(campaigns.id, campaign.id));
 
-    // Vesting check runs inside the same transaction as the credit.
-    await maybeQualifyReferral(tx, userId);
+    // Vesting runs inside the same transaction as the credit: the starter
+    // bonuses unlock and the referral pays at $5 of verified ad earnings.
+    const lifetimeEarned = await qualifyingAdvertisingEarningsMicro(tx, userId);
+    await maybeVestStarterBonuses(tx, userId, lifetimeEarned);
+    await maybeQualifyReferral(tx, userId, lifetimeEarned);
 
     return { ok: true as const, earnedMicro };
   });
@@ -304,7 +387,7 @@ async function processEvent(
     reasons.push(settlement.reason);
     await persist(
       ctx, batchId, userId, event, lease.lid, "rejected", reasons, 0n, campaignId, geoCluster,
-      lease.dur ?? CAMPAIGN_DURATION.DEFAULT_SEC,
+      leaseDurationSec,
     );
     return { impressionId: event.impressionId, status: "rejected", earnedMicro: 0, reasons };
   }

@@ -93,18 +93,37 @@ export abstract class BaseAdapter implements PlatformAdapter {
     return { element: target, position: "append" };
   }
 
+  /**
+   * Containers that wrap one whole user turn, most specific to the platform
+   * first. The first ancestor of the user message matching one of these, in
+   * this order (not document nearest-first), is the turn the ad follows.
+   */
+  protected readonly userTurnSelectors: readonly string[] = [
+    "article",
+    "[data-testid*='conversation-turn']",
+    "[data-turn-key]",
+    "li[id]",
+    "[data-content-search-unit-key]",
+  ];
+
+  protected findUserTurn(user: HTMLElement): HTMLElement {
+    for (const selector of this.userTurnSelectors) {
+      const turn = user.closest<HTMLElement>(selector);
+      if (turn && turn !== document.body) return turn;
+    }
+    return user;
+  }
+
   getThinkingSlot(): MountTarget | HTMLElement | null {
-    // Insert after the user's turn, not inside it. That is where every
-    // supported platform renders its thinking/reasoning indicator, and it is
-    // stable before the indicator itself mounts (so the ad does not wait on
-    // a framework-specific spinner).
+    // A sibling after the user's whole turn, never inside it: that is where
+    // every supported platform renders its thinking indicator, it exists
+    // before the indicator mounts, and the ad never inherits the user
+    // bubble's right alignment or the action row's hover-only visibility.
+    // Nothing on the host page is restyled; the widget aligns its own host
+    // to the conversation column.
     const user = this.findLatestUserMessage();
     if (!user) return null;
-    const turn =
-      user.closest<HTMLElement>(
-        "article, [data-testid*='conversation-turn'], [data-turn-key], li[id], [data-content-search-unit-key], .group\\/user-message",
-      ) ?? user;
-    return { element: turn, position: "after" };
+    return { element: this.findUserTurn(user), position: "after" };
   }
 
   getAboveComposerSlot(): MountTarget | HTMLElement | null {

@@ -1,12 +1,14 @@
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { loadEnv } from "../env.js";
 import {
   createDb,
   advertisers,
   campaigns,
   insights,
+  ledgerEntries,
   rewardMilestones,
 } from "@meantime/shared/db";
+import { ACCOUNTS, postTransfer } from "../ledger.js";
 import argon2 from "argon2";
 
 const EDITORIAL_INSIGHTS = [
@@ -99,7 +101,7 @@ async function main(): Promise<void> {
         ctaText: "Try free",
         targetUrl: "https://example.com/devtools",
         dailyBudgetMicro: 5_000_000n,
-        cpiMicro: 20_000n,
+        cpiMicro: 2_500n, // $2.50 CPM
         targetPlatforms: ["openai", "gemini", "claude", "grok", "deepseek"],
         maxPerDayPerUser: 3,
         cooldownSec: 1800,
@@ -113,12 +115,41 @@ async function main(): Promise<void> {
         ctaText: "Learn more",
         targetUrl: "https://example.com/promptkit",
         dailyBudgetMicro: 3_000_000n,
-        cpiMicro: 15_000n,
+        cpiMicro: 2_000n, // $2.00 CPM
         targetPlatforms: ["openai", "gemini", "claude", "grok", "deepseek"],
         maxPerDayPerUser: 2,
         cooldownSec: 3600,
       },
     ]);
+  }
+
+  // Campaigns only serve against a prepaid ledger balance. The demo account
+  // gets its $50 the same way a real top-up arrives (platform:cash →
+  // advertiser), once: re-running the seed finds the reference and skips.
+  const [demo] = await db
+    .select({ id: advertisers.id })
+    .from(advertisers)
+    .where(eq(advertisers.email, "demo@advertiser.test"))
+    .limit(1);
+  if (demo) {
+    const [funded] = await db
+      .select({ id: ledgerEntries.id })
+      .from(ledgerEntries)
+      .where(and(eq(ledgerEntries.referenceType, "seed_deposit"), eq(ledgerEntries.referenceId, demo.id)))
+      .limit(1);
+    if (!funded) {
+      await db.transaction(async (tx) => {
+        await postTransfer(tx, {
+          entryType: "advertiser_deposit",
+          from: ACCOUNTS.platformCash,
+          to: ACCOUNTS.advertiser(demo.id),
+          amountMicro: 50_000_000n,
+          referenceType: "seed_deposit",
+          referenceId: demo.id,
+          memo: "Demo advertiser seed funding",
+        });
+      });
+    }
   }
 
   const [insightCount] = await db.select({ count: sql<number>`count(*)` }).from(insights);
@@ -135,36 +166,48 @@ async function main(): Promise<void> {
   }
 
   // Physical rewards stay paused until fulfillment and unit economics are
-  // verified. Operators can activate them through the admin endpoint.
+  // verified; activation (POST /admin/milestones/:id/status) refuses any plan
+  // that leaves under $0.50 at a checkpoint. Thresholds are lifetime verified
+  // ad earnings. Landed costs are planning estimates: replace them with real
+  // quotes before activating. With a $1 sticker pack and a $15 tee, a $42
+  // hoodie needs about $73.33 of earnings (see packages/shared/src/economics.ts).
+  const MILESTONES = [
+    {
+      name: "Sticker pack",
+      requiredEarningsMicro: 5_000_000n,
+      rewardType: "physical" as const,
+      rewardDescription: "MeanTime sticker pack",
+      estimatedCostMicro: 1_000_000n,
+    },
+    {
+      name: "T-shirt",
+      requiredEarningsMicro: 25_000_000n,
+      rewardType: "physical" as const,
+      rewardDescription: "MeanTime T-shirt",
+      estimatedCostMicro: 15_000_000n,
+    },
+    {
+      name: "Hoodie",
+      requiredEarningsMicro: 75_000_000n,
+      rewardType: "physical" as const,
+      rewardDescription: "MeanTime hoodie",
+      estimatedCostMicro: 42_000_000n,
+    },
+  ];
   await db
     .insert(rewardMilestones)
-    .values([
-      {
-        name: "Sticker pack",
-        requiredVerifiedViews: 100,
-        rewardType: "physical",
-        rewardDescription: "MeanTime sticker pack",
-        estimatedCostMicro: 3_000_000n,
-        status: "paused",
+    .values(MILESTONES.map((m) => ({ ...m, status: "paused" as const })))
+    .onConflictDoUpdate({
+      target: rewardMilestones.name,
+      set: {
+        requiredEarningsMicro: sql`excluded.required_earnings_micro`,
+        estimatedCostMicro: sql`excluded.estimated_cost_micro`,
+        updatedAt: new Date(),
       },
-      {
-        name: "T-shirt",
-        requiredVerifiedViews: 500,
-        rewardType: "physical",
-        rewardDescription: "MeanTime T-shirt",
-        estimatedCostMicro: 18_000_000n,
-        status: "paused",
-      },
-      {
-        name: "Hoodie",
-        requiredVerifiedViews: 1_000,
-        rewardType: "physical",
-        rewardDescription: "MeanTime hoodie",
-        estimatedCostMicro: 42_000_000n,
-        status: "paused",
-      },
-    ])
-    .onConflictDoNothing();
+      // Only re-price rows from the old view-count seed; an operator's own
+      // pricing is left alone.
+      setWhere: sql`${rewardMilestones.requiredEarningsMicro} = 0`,
+    });
 
   console.log("Seed complete (demo advertiser/campaigns, editorial insights, reward milestones).");
   process.exit(0);

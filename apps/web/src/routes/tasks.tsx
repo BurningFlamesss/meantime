@@ -3,8 +3,10 @@ import { useEffect, useState } from "react";
 import { Upload, Check, Clock, X } from "lucide-react";
 import { api } from "../lib/api";
 import { Protected } from "../experience/Protected";
+import { PageHeader } from "../experience/components/PageHeader";
 
 export const Route = createFileRoute("/tasks")({
+  head: () => ({ meta: [{ title: "Tasks | MeanTime" }] }),
   component: Tasks,
 });
 
@@ -94,19 +96,20 @@ function TasksBody() {
       setFile(null);
       await refresh();
     } catch (err) {
-      setMessage(String(err));
+      setMessage(err instanceof Error ? err.message : "Submission failed. Try again.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="task-layout">
-      <h1>Task center</h1>
-      <p className="task-lede">
-        Earn $0.10 per approved task. Screenshot proofs get a quick human review.
-      </p>
-
+    <div className="page-container">
+      <PageHeader
+        eyebrow="EXTRA CREDIT / TASKS"
+        title="Task center."
+        description="Earn $0.10 per approved task. Every screenshot proof gets a human review."
+      />
+      <div className="task-layout">
       <form onSubmit={submit} className="task-form">
         <h2>Submit a task</h2>
         <div className="task-row">
@@ -126,22 +129,27 @@ function TasksBody() {
         </div>
         <label className="task-file">
           <Upload size={14} />
-          <span className="task-file-name">{file ? file.name : "Attach a screenshot proof"}</span>
-          <span className="task-note">PNG, JPEG, or WebP · 5 MB max</span>
+          <span className="task-file-text">
+            <span className="task-file-name">{file ? file.name : "Attach a screenshot proof"}</span>
+            <span className="task-note">PNG, JPEG, or WebP · 5 MB max</span>
+          </span>
           <input type="file" accept="image/png,image/jpeg,image/webp" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </label>
         <div className="flex items-center gap-3">
           <button type="submit" disabled={busy} className="button primary">
             {busy ? "Uploading…" : "Submit for review"}
           </button>
-          {message && <p className="task-note">{message}</p>}
+          {message && <p className="task-note" role="status">{message}</p>}
         </div>
       </form>
 
-      <section className="task-list">
-        <h2>My submissions</h2>
+      <section className="panel task-list">
+        <div className="panel-header">
+          <h2>My submissions</h2>
+          <span className="mono">{tasks.length === 1 ? "1 TASK" : `${tasks.length} TASKS`}</span>
+        </div>
         {tasks.length === 0 ? (
-          <p>No submissions yet.</p>
+          <p>No submissions yet. Approved tasks credit $0.10 to your balance.</p>
         ) : (
           <table className="task-table">
             <thead>
@@ -177,6 +185,7 @@ function TasksBody() {
           </table>
         )}
       </section>
+      </div>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 export const Route = createFileRoute("/terms")({
+  head: () => ({ meta: [{ title: "Terms | MeanTime" }] }),
   component: Terms,
 });
 
@@ -65,23 +66,27 @@ function Terms() {
       <Section title="Payouts">
         <p>
           Payout requests require at least $5.00 of available balance and are
-          reviewed by an operator before approval. Supported method labels are
-          PayPal, Stripe Connect, Wise, USDC, and USDT. In this build no payment
-          processor is connected: approved requests are recorded and debited
-          from your balance, but funds are not transferred automatically. Do
-          not request a payout expecting an automatic transfer.
+          reviewed by an operator before approval. Supported destinations are
+          bank transfer, a digital wallet such as PayPal, and eSewa or Khalti
+          in Nepal. Balances are kept in US dollars; eSewa and Khalti payouts
+          are sent in Nepali rupees at the operator&apos;s rate on the day they
+          are sent. Approved requests are debited from your balance and sent
+          by an operator, not transferred automatically.
         </p>
       </Section>
 
       <Section title="Advertisers">
         <p>
-          Advertisers are responsible for the copy, links, and landing pages
-          they submit. Campaigns are text-only, labelled, and limited to three
-          creatives sharing one budget and bid. The operator may reject, pause,
+          Advertisers are responsible for the copy, links, logos, and landing
+          pages they submit. Campaigns are labelled text with an optional
+          static logo, limited to three creatives sharing one budget and bid. The operator may reject, pause,
           or remove a campaign that violates policy or fails moderation.
           Moderation can fail closed to human review. Spend is charged per
-          verified view; this build does not provide refunds or an automated
-          settlement path.
+          verified view from a prepaid balance. Card top-ups are processed by
+          Stripe; bank and QR top-ups are credited once an operator confirms
+          the payment. Any card processing fee is shown before payment and is
+          not added to the balance. This build does not provide self-serve
+          refunds.
         </p>
       </Section>
 
@@ -95,8 +100,8 @@ function Terms() {
         </ul>
         <p>
           Violations can freeze an account, void pending earnings, and forfeit
-          referral bonuses. Referral bonuses vest only after the referred user
-          earns $1.00 from verified views.
+          referral bonuses. Welcome and referral bonuses vest only after the
+          new user earns $5.00 from verified views.
         </p>
       </Section>
 

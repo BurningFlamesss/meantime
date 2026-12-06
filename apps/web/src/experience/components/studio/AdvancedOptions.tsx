@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, Clock3, Globe, X, Search, Check } from "lucide-react";
 import { mapCountries } from "../WorldMap";
+import { RangeStepper } from "../RangeStepper";
 import type { FreshCampaign } from "../../pages/AdvertiserPage";
 
 const countries = mapCountries
@@ -39,16 +40,16 @@ export function AdvancedOptions({
                 {campaign.duration_seconds || 5}s
               </strong>
             </label>
-            <input
+            <RangeStepper
               id="duration-range"
-              className="range"
-              type="range"
-              min="2"
-              max="15"
-              step="1"
+              min={2}
+              max={15}
+              step={1}
+              unit="second"
+              aria-label="View duration"
               data-testid="campaign-duration-slider"
               value={campaign.duration_seconds || 5}
-              onChange={(e) => onChange({ duration_seconds: +e.target.value })}
+              onChange={(seconds) => onChange({ duration_seconds: seconds })}
             />
             <div className="range-ends mono">
               <span>2s</span>

@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import {
   Bookmark,
   ArrowUp,
@@ -15,28 +16,133 @@ import {
   BookOpen,
   Send,
   FlaskConical,
+  LogIn,
 } from "lucide-react";
 import { toast } from "sonner";
+import type { PublicInsightsResponse } from "@meantime/shared";
 import { PageHeader } from "../components/PageHeader";
 import { InsightArt } from "../components/InsightArt";
+import { GuestNote } from "../components/GuestNote";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "../ui/sheet";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../ui/dialog";
 import { Protected } from "../Protected";
-import { useStore, type InsightView } from "../store";
+import { toInsightView, useStore, type InsightView, type SubmissionView } from "../store";
+import { api } from "../../lib/api";
+import { IS_DEV_MODE } from "../../lib/mode";
 
 const TOPIC_ICONS = [BrainCircuit, Server, Cpu, Sigma, Rocket, Grid2X2] as const;
 const COMPOSE_TOPICS = ["AI / ML", "Programming", "Hardware", "Cybersecurity", "Science", "Finance"];
+const EMPTY_DRAFT = { title: "", body: "", topic: "AI / ML", source: "" };
 
+type InsightAction = "upvote" | "bookmark" | "read" | "source";
+type Draft = typeof EMPTY_DRAFT;
+
+/** What the signed-in reader has done; null for a guest. */
+interface Viewer {
+  upvotes: string[];
+  bookmarks: string[];
+  reads: string[];
+  submissions: SubmissionView[];
+}
+
+interface InsightsViewProps {
+  insights: InsightView[];
+  viewer: Viewer | null;
+  feedStatus: "loading" | "error" | "ready";
+  onRetry?: () => void;
+  onAct: (id: string, type: InsightAction) => void;
+  onPublish: (draft: Draft) => Promise<boolean>;
+}
+
+/** Insights is public: guests read the published feed, members also upvote, save and contribute. */
 export function InsightsPage() {
+  const { loading, signedIn } = useStore();
+  if (loading) {
+    return (
+      <div className="loading-screen" data-testid="loading-screen">
+        <span className="loading-mark" />
+        <p>Loading insights…</p>
+      </div>
+    );
+  }
+  if (signedIn) {
+    return (
+      <Protected>
+        <MemberInsights />
+      </Protected>
+    );
+  }
+  return <GuestInsights />;
+}
+
+/** Whole units only: a 75-second read is "1m 15s", never "1.25m". */
+function readTime(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return rest === 0 ? `${minutes}m` : `${minutes}m ${rest}s`;
+}
+
+function MemberInsights() {
+  const { state, action } = useStore();
+  if (!state) return null;
+  const p = state.profile;
   return (
-    <Protected>
-      <InsightsBody />
-    </Protected>
+    <InsightsView
+      insights={state.insights}
+      viewer={{ upvotes: p.upvotes, bookmarks: p.bookmarks, reads: p.reads, submissions: state.submissions }}
+      feedStatus="ready"
+      onAct={(id, type) => void action(`/me/insights/${id}/action`, { action: type }).catch(() => {})}
+      onPublish={async (draft) => {
+        try {
+          await action("/me/insights/submit", draft);
+          toast.success("Insight sent to the review deck.");
+          return true;
+        } catch {
+          // The store surfaces the error.
+          return false;
+        }
+      }}
+    />
   );
 }
 
-function InsightsBody() {
-  const { state, action } = useStore();
+function GuestInsights() {
+  const navigate = useNavigate();
+  const [insights, setInsights] = useState<InsightView[]>([]);
+  const [status, setStatus] = useState<"loading" | "error" | "ready">("loading");
+
+  const load = useCallback(() => {
+    setStatus("loading");
+    api<PublicInsightsResponse>("/public/insights")
+      .then((res) => {
+        setInsights(res.insights.map(toInsightView));
+        setStatus("ready");
+      })
+      .catch(() => setStatus("error"));
+  }, []);
+  useEffect(load, [load]);
+
+  const askToSignIn = (message: string) =>
+    toast.info(message, { action: { label: "Sign in", onClick: () => void navigate({ to: "/sign-in" }) } });
+
+  return (
+    <InsightsView
+      insights={insights}
+      viewer={null}
+      feedStatus={status}
+      onRetry={load}
+      onAct={(_id, type) => {
+        // Opening a source needs no account; everything that is remembered does.
+        if (type === "source") return;
+        askToSignIn(type === "upvote" ? "Sign in to upvote insights." : "Sign in to save insights for later.");
+      }}
+      onPublish={async () => false}
+    />
+  );
+}
+
+function InsightsView({ insights: all, viewer, feedStatus, onRetry, onAct, onPublish }: InsightsViewProps) {
   const [topic, setTopic] = useState("All topics");
   const [time, setTime] = useState("all");
   const [saved, setSaved] = useState(false);
@@ -44,38 +150,35 @@ function InsightsBody() {
   const [mode, setMode] = useState<"explore" | "contribute">("explore");
   const [compose, setCompose] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState({ title: "", body: "", topic: "AI / ML", source: "" });
-  if (!state) return null;
-  const p = state.profile;
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
 
   const filters = useMemo(() => {
-    const topics = [...new Set(state.insights.map((i) => i.topic))].slice(0, 5);
+    const topics = [...new Set(all.map((i) => i.topic))].slice(0, 5);
     return [
       ["All topics", Grid2X2] as const,
-      ...topics.map((t, i) => [t, TOPIC_ICONS[(i + 1) % TOPIC_ICONS.length]!] as const),
+      ...topics.map((t, i) => [t, TOPIC_ICONS[(i + 1) % TOPIC_ICONS.length] ?? Grid2X2] as const),
     ];
-  }, [state.insights]);
+  }, [all]);
 
-  const insights = state.insights.filter(
+  const upvoted = (id: string) => viewer?.upvotes.includes(id) ?? false;
+  const bookmarked = (id: string) => viewer?.bookmarks.includes(id) ?? false;
+  const read = (id: string) => viewer?.reads.includes(id) ?? false;
+
+  const insights = all.filter(
     (i) =>
       (topic === "All topics" || i.topic === topic) &&
-      (time === "all" || i.seconds === Number(time)) &&
-      (!saved || p.bookmarks.includes(i.id)),
+      (time === "all" || i.seconds <= Number(time)) &&
+      (!saved || bookmarked(i.id)),
   );
-  const act = (id: string, type: "upvote" | "bookmark" | "read" | "source") =>
-    action(`/me/insights/${id}/action`, { action: type }).catch(() => {});
+  const act = onAct;
   const publish = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    try {
-      await action("/me/insights/submit", draft);
+    const sent = await onPublish(draft);
+    setBusy(false);
+    if (sent) {
       setCompose(false);
-      setDraft({ title: "", body: "", topic: "AI / ML", source: "" });
-      toast.success("Insight sent to the review deck.");
-    } catch {
-      // Store shows the error.
-    } finally {
-      setBusy(false);
+      setDraft(EMPTY_DRAFT);
     }
   };
 
@@ -99,6 +202,12 @@ function InsightsBody() {
           </button>
         </div>
       </PageHeader>
+      {!viewer && (
+        <GuestNote testId="insights-guest-note">
+          <strong>Reading as a guest.</strong> Every insight is open to read. Sign in to upvote, save and
+          contribute your own.
+        </GuestNote>
+      )}
       {mode === "explore" ? (
         <>
           <div className="insight-filterbar">
@@ -124,18 +233,21 @@ function InsightsBody() {
                 onChange={(e) => setTime(e.target.value)}
               >
                 <option value="all">Any length</option>
-                <option value="30">30 seconds</option>
-                <option value="60">1 minute</option>
-                <option value="180">3 minutes</option>
+                <option value="30">Up to 30 seconds</option>
+                <option value="60">Up to 1 minute</option>
+                <option value="180">Up to 3 minutes</option>
               </select>
-              <button
-                className={`icon-button ${saved ? "selected" : ""}`}
-                data-testid="insights-bookmarked-filter"
-                title="Bookmarked insights"
-                onClick={() => setSaved(!saved)}
-              >
-                <Bookmark size={17} fill={saved ? "currentColor" : "none"} />
-              </button>
+              {viewer && (
+                <button
+                  className={`icon-button ${saved ? "selected" : ""}`}
+                  data-testid="insights-bookmarked-filter"
+                  title="Bookmarked insights"
+                  aria-pressed={saved}
+                  onClick={() => setSaved(!saved)}
+                >
+                  <Bookmark size={17} fill={saved ? "currentColor" : "none"} />
+                </button>
+              )}
             </div>
           </div>
           <div className="insights-grid">
@@ -148,7 +260,7 @@ function InsightsBody() {
                       <span>{i.topic}</span>
                       <span>
                         <Clock3 size={10} />
-                        {i.seconds < 60 ? `${i.seconds}s` : `${i.seconds / 60}m`}
+                        {readTime(i.seconds)}
                       </span>
                     </div>
                     <h2>{i.title}</h2>
@@ -159,13 +271,13 @@ function InsightsBody() {
                   <button
                     title="Upvote insight"
                     data-testid={`insight-upvote-${i.id}`}
-                    className={p.upvotes.includes(i.id) ? "selected" : ""}
+                    className={upvoted(i.id) ? "selected" : ""}
                     onClick={() => act(i.id, "upvote")}
                   >
                     <ArrowUp size={13} />
-                    <span className="mono">{i.likes + (p.upvotes.includes(i.id) ? 1 : 0)}</span>
+                    <span className="mono">{i.likes + (upvoted(i.id) ? 1 : 0)}</span>
                   </button>
-                  {p.reads.includes(i.id) && (
+                  {read(i.id) && (
                     <span className="read-check" data-testid={`insight-read-${i.id}`}>
                       <Check size={12} />
                       Read
@@ -174,16 +286,32 @@ function InsightsBody() {
                   <button
                     title="Bookmark insight"
                     data-testid={`insight-bookmark-${i.id}`}
-                    className={p.bookmarks.includes(i.id) ? "selected" : ""}
+                    className={bookmarked(i.id) ? "selected" : ""}
                     onClick={() => act(i.id, "bookmark")}
                   >
-                    <Bookmark size={14} fill={p.bookmarks.includes(i.id) ? "currentColor" : "none"} />
+                    <Bookmark size={14} fill={bookmarked(i.id) ? "currentColor" : "none"} />
                   </button>
                 </div>
               </article>
             ))}
           </div>
-          {insights.length === 0 && (
+          {feedStatus === "loading" && (
+            <div className="empty-state" data-testid="insights-loading">
+              <span className="mono">—</span>
+              <span>Loading insights…</span>
+            </div>
+          )}
+          {feedStatus === "error" && (
+            <div className="empty-state" role="alert" data-testid="insights-error">
+              <span>We couldn't load insights.</span>
+              {onRetry && (
+                <button className="button secondary" onClick={onRetry}>
+                  Try again
+                </button>
+              )}
+            </div>
+          )}
+          {feedStatus === "ready" && insights.length === 0 && (
             <div className="empty-state" data-testid="insights-empty">
               <BookOpen size={32} />
               <span>No insights in this view.</span>
@@ -202,49 +330,58 @@ function InsightsBody() {
           )}
         </>
       ) : (
-        <div className="contributor-view">
-          <section className="organic-funnel panel">
-            <div className="panel-header">
-              <h2>Ideas that travel.</h2>
-              <span className="sample-label">
-                <FlaskConical size={12} />
-                Sample organic reach
-              </span>
-            </div>
-            <div className="funnel-chart" data-testid="organic-funnel">
-              {(
-                [
-                  ["Impressions", 12840, 100],
-                  ["Full reads", 6412, 68],
-                  ["Source clicks", 1832, 35],
-                ] as const
-              ).map(([label, v, w], i) => (
-                <div key={label} className={`funnel-step funnel-${i}`} style={{ width: `${w}%` }}>
-                  <span>{label}</span>
-                  <b className="mono">{v.toLocaleString()}</b>
-                </div>
-              ))}
-            </div>
-            <div className="organic-footer">
-              <span>Organic only</span>
-              <span>Separate from ad billing</span>
-            </div>
-          </section>
+        <div className={`contributor-view${IS_DEV_MODE ? "" : " single"}`}>
+          {IS_DEV_MODE && (
+            <section className="organic-funnel panel">
+              <div className="panel-header">
+                <h2>Ideas that travel.</h2>
+                <span className="sample-label">
+                  <FlaskConical size={12} />
+                  Sample organic reach · dev only
+                </span>
+              </div>
+              <div className="funnel-chart" data-testid="organic-funnel">
+                {(
+                  [
+                    ["Impressions", 12840, 100],
+                    ["Full reads", 6412, 68],
+                    ["Source clicks", 1832, 35],
+                  ] as const
+                ).map(([label, v, w], i) => (
+                  <div key={label} className={`funnel-step funnel-${i}`} style={{ width: `${w}%` }}>
+                    <span>{label}</span>
+                    <b className="mono">{v.toLocaleString()}</b>
+                  </div>
+                ))}
+              </div>
+              <div className="organic-footer">
+                <span>Organic only</span>
+                <span>Separate from ad billing</span>
+              </div>
+            </section>
+          )}
           <section className="brand-insights panel">
             <div className="panel-header">
-              <h2>Your contributions.</h2>
-              <button className="button primary small" data-testid="new-insight-button" onClick={() => setCompose(true)}>
-                <Plus size={13} />
-                New insight
-              </button>
+              <h2>{viewer ? "Your contributions." : "Share what you know."}</h2>
+              {viewer && (
+                <button className="button primary small" data-testid="new-insight-button" onClick={() => setCompose(true)}>
+                  <Plus size={13} />
+                  New insight
+                </button>
+              )}
             </div>
-            {state.submissions.length === 0 ? (
+            {!viewer ? (
+              <div className="empty-state" data-testid="contribute-signin">
+                <LogIn size={28} />
+                <span>Sign in to write an insight. Every submission is reviewed before it is published.</span>
+              </div>
+            ) : viewer.submissions.length === 0 ? (
               <div className="empty-state">
                 <BookOpen size={30} />
                 <span>Your next insight starts here.</span>
               </div>
             ) : (
-              state.submissions.map((s) => (
+              viewer.submissions.map((s) => (
                 <div key={s.id} className="submission-row" data-testid={`submission-${s.id}`}>
                   <div>
                     <strong>{s.title}</strong>
@@ -266,7 +403,7 @@ function InsightsBody() {
           {selected && (
             <>
               <div className="eyebrow" data-testid="reader-topic">
-                {selected.topic} / {selected.seconds}s
+                {selected.topic} / {readTime(selected.seconds)}
               </div>
               <SheetTitle data-testid="reader-title">{selected.title}</SheetTitle>
               <SheetDescription className="sr-only">Technical insight from {selected.author}</SheetDescription>
@@ -277,15 +414,17 @@ function InsightsBody() {
                 ))}
               </div>
               <div className="reader-actions">
-                <button
-                  data-testid="reader-mark-read"
-                  className="button primary"
-                  disabled={p.reads.includes(selected.id)}
-                  onClick={() => act(selected.id, "read")}
-                >
-                  <Check size={14} />
-                  {p.reads.includes(selected.id) ? "Read" : "Finish reading"}
-                </button>
+                {viewer && (
+                  <button
+                    data-testid="reader-mark-read"
+                    className="button primary"
+                    disabled={read(selected.id)}
+                    onClick={() => act(selected.id, "read")}
+                  >
+                    <Check size={14} />
+                    {read(selected.id) ? "Read" : "Finish reading"}
+                  </button>
+                )}
                 {selected.source && (
                   <a
                     data-testid="reader-source-link"
@@ -305,7 +444,7 @@ function InsightsBody() {
                   title="Bookmark"
                   onClick={() => act(selected.id, "bookmark")}
                 >
-                  <Bookmark size={18} fill={p.bookmarks.includes(selected.id) ? "currentColor" : "none"} />
+                  <Bookmark size={18} fill={bookmarked(selected.id) ? "currentColor" : "none"} />
                 </button>
               </div>
             </>

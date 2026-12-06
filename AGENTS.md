@@ -16,12 +16,14 @@ meantime/
 ├── apps/
 │   ├── api/          Fastify 5 API (auth, ads, telemetry, ledger, payouts)
 │   ├── web/          TanStack Start + React 19 + Tailwind web app
+│   ├── docs/         Astro Starlight docs site (docs.meantime.tech)
 │   └── extension/    WXT Manifest V3 extension (background + content + popup)
 ├── packages/
 │   └── shared/       Types, zod validators, WebCrypto, Drizzle schema, configs
 ├── infra/
 │   ├── laya-stub/    Offline test double for Laya's /v1/systemone protocol
-│   └── laya-host.sh  Run the real Laya server without Docker
+│   ├── laya-host.sh  Run the real Laya server without Docker
+│   └── Caddyfile     Production proxy: meantime.tech, api., docs., admin. subdomains
 ├── docker-compose.yml
 ├── drizzle.config.ts
 ├── turbo.json
@@ -55,10 +57,13 @@ pnpm typecheck
 pnpm build
 
 # Development
-pnpm dev                                  # turbo: all workspaces
+pnpm dev                                  # turbo: all workspaces; docs on :3000/docs
 pnpm --filter @meantime/api dev           # tsx watch, port 3001
 pnpm --filter @meantime/web dev           # vite dev, port 3000
 pnpm --filter @meantime/extension dev     # WXT dev
+pnpm --filter @meantime/extension build:dev  # unpacked build that talks to localhost:3001
+pnpm --filter @meantime/docs dev          # Starlight docs alone, port 3002
+pnpm --filter @meantime/docs build        # static site in apps/docs/dist
 
 # Database
 pnpm db:generate                          # drizzle-kit generate
@@ -86,6 +91,30 @@ pnpm --filter @meantime/web start
   change it back to `.output/server/index.mjs`; that path is not produced.
 - `drizzle-kit` runs with its own bundled drizzle-orm. Use `import { sql } from
   "drizzle-orm"` (not from `drizzle-orm/pg-core`) for SQL defaults.
+- Each app has a dev/prod switch: `VITE_APP_MODE` (web), `WXT_APP_MODE`
+  (extension), `APP_MODE` (API). Unset, web and extension follow dev server vs
+  build; the API defaults to development. Gate test aids (sample data, dev
+  badges, admin shortcuts, console diagnostics) on `IS_DEV_MODE` from
+  `lib/mode.ts`; production must never show sample figures or placeholder
+  earnings. The full list lives in `apps/docs/src/content/docs/platform/modes.md`.
+- With `APP_MODE=production`, `loadEnv` refuses a development-shaped env
+  (`productionIssues` in `apps/api/src/env.ts`), for the API and the `db:*`
+  scripts alike. Do not loosen a refusal into a warning to get a deploy
+  started. A production extension build grants only its built-in API
+  origin; use `WXT_API_BASE` at build time, not a popup setting.
+- The web dev server hosts the docs at `/docs` (`apps/web/docs-dev.ts`): it
+  runs `astro build` with `DOCS_BASE=/docs` and rebuilds on save, so `pnpm dev`
+  leaves the standalone docs server out. Links between docs pages must be
+  relative (`../rewards/`): Astro does not add the base to Markdown links.
+- The dev server serves the admin console at the root of
+  `admin.localhost:3000` (`apps/web/admin-host-dev.ts`), as Caddy does on
+  `admin.meantime.tech`. The route file is still `routes/admin.tsx`; the
+  router's `rewrite` in `src/router.tsx` maps the admin host's `/` to it.
+  `localhost:3000/admin` redirects there on a full page load, so link to it
+  with `<a href={adminUrl()}>`, not a router `<Link>`.
+- Vite reads `postcss.config.js` once at startup. After changing it or
+  `apps/web/light-theme.js`, restart the web dev server; HMR will not
+  regenerate the light palette.
 - Docker is not guaranteed to be installed in the agent environment. If it is
   missing, report it clearly instead of pretending compose ran.
 
@@ -97,8 +126,10 @@ Do not change these without an explicit product decision and corresponding doc
 updates.
 
 1. **Revenue split is 55% user / 45% platform** (`REVENUE_SHARE`).
-2. **A verified view is 5,000 ms of cumulative active viewport time**
-   (`MIN_VIEWABLE_MS`).
+2. **A verified view is the campaign's required view time of cumulative
+   active viewport time:** 2–15 s per campaign, 5 s (`MIN_VIEWABLE_MS`) when
+   unset (`CAMPAIGN_DURATION`, `requiredViewSec`). The lease carries the
+   duration, so the server never takes it from the client.
 3. **An ad must be ≥75% visible, the page visible, and the window focused** to
    accrue time (`VIEWABILITY_THRESHOLD`).
 4. **Prompt text is never read, stored, or transmitted.** PoHI may count trusted
@@ -119,12 +150,17 @@ updates.
 11. **A/B variants share the campaign budget and bid.** Maximum 3 creatives
     total (base A + B + C).
 12. **One ad at a time per tab.** No stacking.
-13. **Ads are text-only and always labelled.** No images, video, audio, or
-    disguised native placement.
+13. **Ads are text ads and always labelled.** The only image is an optional
+    static brand logo: a PNG, JPEG or WebP data URL of at most 24 KB, 128px
+    square, never SVG (`AD_LOGO`, `sniffLogoDataUrl`). No other images, no
+    video, audio, or disguised native placement. Laya cannot see the logo, so
+    an admin checks it by eye.
 14. **The extension must fail silent** when it cannot mount an ad or reach the
     API. Never show a broken container.
-15. **Referral bonuses vest only after $1.00 of verified earnings** by the
-    referred user.
+15. **Starter bonuses vest only after $5.00 of verified earnings** by the new
+    user: the $0.50 welcome bonus, the referred user's $0.50 and the
+    referrer's tiered bonus ($0.50 / $0.40 / $0.30, then $0.20). The model
+    and the $0.50 minimum margin live in `packages/shared/src/economics.ts`.
 
 ---
 
@@ -187,6 +223,15 @@ updates.
 - Follow `DESIGN-SYSTEM.md`: dark surfaces, hairline `var(--line)` borders,
   one emerald accent, mono micro-labels, tabular money, sentence case.
 - API calls go through `src/lib/api.ts`; do not scatter raw `fetch` calls.
+- Route files import page components directly (`component: DashboardPage`).
+  TanStack Start already splits each route into its own chunk; wrapping pages
+  in `lazyRouteComponent` makes React 19 log a `use()` error on hydration.
+- The navbar has two variants in `Layout.tsx`: `PUBLIC` (Insights, Reward
+  path, Extension, Simulator, plus sign-in / sign-up / "For brands" CTAs) and
+  `PERSONAL` / `ADVERTISER` for signed-in members. A page in `PUBLIC` must
+  render usefully signed out (guest note, no saving, no earning).
+- Link to the docs site through `docsUrl()` in `src/lib/mode.ts`, never a
+  hard-coded host.
 - Add a loading placeholder (`—`) and an inline error; do not add a toast system
   for v0.1.
 - Client-only state is fine; the app is SSR-rendered but data loads in
@@ -226,7 +271,9 @@ updates.
   `deceptive` / `fraud`, tasks over `normal` / `promo` / `phishing` / `fraud`.
   Do not reintroduce per-offence `noul` questions; the real checkpoint scores
   essentially every ad as spam.
-- Laya is text-only. It can judge ad copy and links, not task screenshots; do
+- Laya is text-only. It can judge ad copy and links, not advertiser logos or
+  task screenshots. A new or replaced logo sends the campaign back to review,
+  and the live queue previews it in the real pill. Do
   not auto-approve or auto-reject a screenshot-bearing task on a text-only
   verdict. Every submission waits for an admin.
 - Payout trust scores are advisory risk signals. Every non-frozen payout waits
@@ -289,9 +336,11 @@ updates.
 
 ## 7. Testing expectations
 
-There is a unit suite (`pnpm test`, `scripts/test-unit.mjs`) covering pure helpers;
-it does not cover the web UI or extension DOM. Do not claim tests pass unless
-you added and ran them.
+`pnpm test` runs the unit suite (`scripts/test-unit.mjs`, pure helpers) and the
+extension suite (`scripts/test-extension.mjs`, fake DOM). `pnpm test:browser`
+(`scripts/test-widget-browser.mjs`) runs the real ad widget in headless
+Chromium; it needs `pnpm build` and a Playwright Chromium. Nothing covers the
+web UI automatically. Do not claim tests pass unless you ran them.
 
 When adding tests, prefer:
 
@@ -338,18 +387,66 @@ curl -s -X POST http://localhost:3001/ads/prefetch \
 These are real gaps in the current repository. Check whether they still apply
 before relying on the related flow:
 
-- Reviewer access is a shared operator key, not per-reviewer accounts.
-- No payout processor settlement.
-- No web/extension integration suite. `scripts/test-unit.mjs` (`pnpm test`)
-  covers pure helpers; `scripts/smoke.mjs` (`pnpm smoke`) covers the API surface
-  end to end (advertiser sessions, moderation, payment, referral vesting); web
-  and extension checks are still manual.
+- Operator access is keys plus TOTP, not named accounts: `ADMIN_API_KEY` /
+  `REVIEW_API_KEY` hold one key per person with an `admin` or `review` role,
+  and the audit log records a key fingerprint. `POST /admin/session` takes
+  the key and an authenticator code and returns an 8-hour server-side
+  session; guarded routes accept only `x-admin-session`, never the key.
+  `guard()` in `routes/admin.ts` defaults to `admin`; pass `"review"` only for
+  content moderation, never for money. The console keeps the session token,
+  never the key (`apps/web/src/lib/operator-session.ts`). A key's first
+  sign-in enrols its authenticator (trust on first use, audited and emailed
+  to ops). Do not add a route that accepts the bare key beyond
+  `/admin/mfa/status|enroll|confirm` and `/admin/session`. Lost factors are
+  reset in the console or with `pnpm --filter @meantime/api mfa:reset`.
+- Two-step sign-in for members and advertisers is optional TOTP
+  (`apps/api/src/mfa*.ts`). Secrets are sealed with `MFA_ENCRYPTION_KEY`;
+  never return, log or store them unsealed after enrolment.
+- No payout processor settlement, by decision: launch pays out by hand after
+  admin review.
+- GeoIP is offline DB-IP Lite (`apps/api/src/geo.ts`, `pnpm geoip:update`).
+  Never send an IP to a lookup service; without the files the cluster is
+  `XX-UNKNOWN`.
+- No web/extension integration suite. `pnpm test` runs
+  `scripts/test-unit.mjs` (pure helpers) and `scripts/test-extension.mjs`
+  (the real extension ad cache, telemetry queue, `ViewportTimer` and
+  `HoverTracker` against a fake `chrome.storage` and DOM);
+  `pnpm test:browser` runs the real `AdWidget` in headless Chromium (menu
+  keys, callbacks, timer); `scripts/smoke.mjs` (`pnpm smoke`) covers the API
+  surface end to end (advertiser sessions, moderation, payment, referral
+  vesting). Browser checks of the web app, the popup and the extension
+  loaded on real AI sites are still manual.
 - Task-proof image contents are not analysed by the text-only Laya model; only
   upload existence/type/size is validated, so approval still needs a human.
-- Ledger reconciliation is a manual script (`pnpm db:check`), not a scheduled
-  alerting job.
+- Ledger reconciliation runs in the API every `LEDGER_CHECK_INTERVAL_MINUTES`
+  (`src/ledger-check.ts`, shared with `pnpm db:check` and
+  `GET /admin/ledger/reconcile`). An imbalance raises a critical
+  `ledger_unbalanced` fraud log and emails `OPS_ALERT_EMAIL` when set. Laya
+  outages alert the same way (`src/moderation/outage.ts`,
+  `src/moderation-alerts.ts`): three failed calls in a row log an error, write
+  a warning `moderation_unavailable` fraud log and email `OPS_ALERT_EMAIL`,
+  with a daily reminder and a logged recovery. Detection is passive and per
+  instance; `/admin/overview` shows it as `moderationService`. There is no
+  pager or metrics backend.
+- No secret has a previous-key slot; rotation is a cut-over. The runbook is
+  "Rotating secrets" in `apps/docs/src/content/docs/platform/deployment.md`.
 - Prefetch performs N+1 variant queries.
 - `@meantime/shared` must be built before production start.
+- Advertiser top-ups have three rails: Stripe Checkout (card), a static Nepal
+  QR, and bank transfer. Only two paths may credit `advertiser:{id}`: the
+  signature-verified `POST /webhooks/stripe` (card) and
+  `POST /admin/funds/:id/review` (QR and bank, against the statement). Both
+  go through `approveFundRequest`; never credit from a client redirect or the
+  advertiser's "I've paid" claim. Open card checkouts stay out of the admin
+  queue so nobody credits an unpaid one by hand.
+- Payouts are sent by hand. eSewa / Khalti destinations are keyed by the
+  wallet's mobile number (`normalizeNepalWalletId`); the ledger debit stays
+  in USD and `NPR_PER_USD` only shows the admin a rupee figure.
+- Milestone pricing and status are API-only (`/admin/milestones*`); there is
+  no admin UI. Any change must pass `checkLivePlan` in
+  `packages/shared/src/economics.ts`.
+- Merch shipping addresses are sealed with `SHIPPING_ENCRYPTION_KEY`. Never
+  return, log or store them decrypted outside the audited reveal route.
 
 If you fix one of these, update `TASKS.md` and the relevant docs in the same
 change.

@@ -19,7 +19,7 @@ export function Protected({ children }: { children: ReactNode }) {
   if (!state) {
     return (
       <div className="loading-screen" data-testid="account-error">
-        <p>{error ? "We couldn't load your account." : "Loading your meantime…"}</p>
+        <p role="status">{error ? "We couldn't load your account." : "Loading your meantime…"}</p>
         {error && (
           <button type="button" className="button" onClick={() => void refresh()}>
             Try again

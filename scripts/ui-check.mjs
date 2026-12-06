@@ -10,12 +10,15 @@
  * one intentional-hover impression (via a user prefetch + verified telemetry
  * event, the same path the smoke script exercises), then logs in through the
  * real portal form. ADMIN_API_KEY must be set when the campaign needs manual
- * approval (mirrors apps/api/.env like scripts/smoke.mjs does).
+ * approval (mirrors apps/api/.env like scripts/smoke.mjs does), with
+ * ADMIN_TOTP_FILE or ADMIN_TOTP_SECRET for the authenticator code (see
+ * scripts/operator-session.mjs).
  */
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
+import { openOperatorSession } from "./operator-session.mjs";
 
 const CHROME = process.env.PLAYWRIGHT_CHROME;
 if (!CHROME) {
@@ -35,7 +38,8 @@ try {
 } catch {
   // A malformed local .env should not stop the UI check.
 }
-const ADMIN_KEY = process.env.ADMIN_API_KEY;
+// ADMIN_API_KEY may list several operators' keys; any admin one will do.
+const ADMIN_KEY = process.env.ADMIN_API_KEY?.split(",")[0]?.trim() || undefined;
 mkdirSync("scripts/artifacts", { recursive: true });
 
 /* ------------------------------ CDP client ------------------------------ */
@@ -194,10 +198,13 @@ async function seedCampaign(advertiserToken) {
       throw new Error(`campaign create failed: ${created.status} ${JSON.stringify(created.json).slice(0, 200)}`);
     }
     if (campaign.status !== "active") {
-      if (!ADMIN_KEY) throw new Error("campaign needs review approval but ADMIN_API_KEY is unset");
+      if (!ADMIN_KEY && !process.env.ADMIN_SESSION) {
+        throw new Error("campaign needs review approval but ADMIN_API_KEY is unset");
+      }
+      const { token } = await openOperatorSession(API, ADMIN_KEY);
       const approved = await api(`/admin/campaigns/${campaign.id}/review`, {
         method: "POST",
-        headers: { "x-admin-key": ADMIN_KEY },
+        headers: { "x-admin-session": token },
         body: JSON.stringify({ decision: "approve", notes: "ui check" }),
       });
       if (approved.status !== 200 || approved.json.status !== "active") {

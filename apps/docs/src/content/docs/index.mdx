@@ -1,0 +1,46 @@
+---
+title: MeanTime documentation
+description: Short, labelled text micro-ads and insights shown while an AI assistant is generating, with 55% of ad revenue paid to you.
+template: splash
+hero:
+  tagline: MeanTime shows one short, labelled text message while your AI assistant is thinking. When an ad is verified as seen, you keep 55% of what the advertiser paid.
+  actions:
+    - text: Install the extension
+      link: ./start/install/
+      icon: right-arrow
+    - text: How verified views work
+      link: ./earning/verified-views/
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+## How it works
+
+<CardGrid>
+  <Card title="Wait time, not your attention" icon="seti:clock">
+    The extension only shows something while a supported assistant is
+    generating a response. Stop typing, and nothing appears.
+  </Card>
+  <Card title="One message, always labelled" icon="information">
+    One short text card per tab, marked **Ad** or **Tip**. The only image is
+    an advertiser's small logo; no video, sound, or native disguise.
+  </Card>
+  <Card title="55% to you" icon="star">
+    Each verified view splits the advertiser's bid 55% to you and 45% to the
+    platform. Balances are recorded in a double-entry ledger.
+  </Card>
+  <Card title="Your prompts stay yours" icon="approve-check">
+    MeanTime never reads, stores, or sends your prompt text. It only watches
+    for the "generating" state.
+  </Card>
+</CardGrid>
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard title="Supported sites and placements" href="./start/sites/" />
+  <LinkCard title="Rewards and referrals" href="./earning/rewards/" />
+  <LinkCard title="Run a campaign" href="./advertisers/campaigns/" />
+  <LinkCard title="Self-host MeanTime" href="./platform/self-hosting/" />
+</CardGrid>

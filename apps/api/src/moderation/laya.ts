@@ -3,6 +3,7 @@ import {
   type ModerationOutcome,
   type ModerationRecommendation,
 } from "@meantime/shared";
+import { reportLayaOutcome, type LayaFailure } from "./outage.js";
 
 /**
  * Laya — an open-source, non-chat AI that runs in Docker. Unlike a chat model
@@ -187,7 +188,19 @@ async function layaJudge(
   state: string | Record<string, string>,
   questions: Record<string, LayaQuestion>,
 ): Promise<LayaJudgement | null> {
-  if (!cfg.enabled) return null;
+  if (!cfg.enabled) return null; // Off by choice, not an outage.
+  const outcome = await layaCall(cfg, state, questions);
+  reportLayaOutcome(outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason });
+  return outcome.ok ? outcome.judgement : null;
+}
+
+/** One HTTP round trip. Every failure is named for the outage tracker; the
+ * caller treats them all alike and fails closed. */
+async function layaCall(
+  cfg: LayaConfig,
+  state: string | Record<string, string>,
+  questions: Record<string, LayaQuestion>,
+): Promise<{ ok: true; judgement: LayaJudgement } | { ok: false; reason: LayaFailure }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), cfg.timeoutMs);
   try {
@@ -198,24 +211,30 @@ async function layaJudge(
       body: JSON.stringify({ state, questions }),
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { ok: false, reason: "http_error" };
     const body = (await res.json()) as LayaSystemOneResponse;
     const answers = body.answers;
-    if (!answers || typeof answers !== "object") return null;
+    if (!answers || typeof answers !== "object") return { ok: false, reason: "malformed" };
 
     // The primary answer is a `choice`; the severity score only corroborates it.
     const primary = answers.shape ?? answers.link ?? answers.scam;
-    if (!primary?.probabilities) return null; // not a category answer — fail safe
+    if (!primary?.probabilities) return { ok: false, reason: "malformed" }; // not a category answer — fail safe
 
     return {
-      probabilities: primary.probabilities,
-      severity: Math.min(1, asProbability((answers.severity?.score ?? 0) / 3)),
-      confidence: asProbability(primary.answer_confidence ?? primary.confidence ?? 0.5),
-      model: body.model ?? "unknown",
-      checkpoint: body.routing?.model ?? null,
+      ok: true,
+      judgement: {
+        probabilities: primary.probabilities,
+        severity: Math.min(1, asProbability((answers.severity?.score ?? 0) / 3)),
+        confidence: asProbability(primary.answer_confidence ?? primary.confidence ?? 0.5),
+        model: body.model ?? "unknown",
+        checkpoint: body.routing?.model ?? null,
+      },
     };
-  } catch {
-    return null; // timeout / unreachable — caller falls back safely
+  } catch (err) {
+    // Timeout / unreachable / a body that is not JSON — caller falls back safely.
+    if (controller.signal.aborted) return { ok: false, reason: "timeout" };
+    if (err instanceof SyntaxError) return { ok: false, reason: "malformed" };
+    return { ok: false, reason: "unreachable" };
   } finally {
     clearTimeout(timer);
   }

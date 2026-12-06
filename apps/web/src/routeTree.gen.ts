@@ -14,12 +14,16 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AdvertiserRouteImport } from './routes/advertiser'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as ExtensionRouteImport } from './routes/extension'
+import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as PayoutsRouteImport } from './routes/payouts'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as ReferralsRouteImport } from './routes/referrals'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as ResourcesRouteImport } from './routes/resources'
 import { Route as RewardsRouteImport } from './routes/rewards'
+import { Route as SecurityRouteImport } from './routes/security'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as SimulatorRouteImport } from './routes/simulator'
@@ -55,6 +59,11 @@ const ExtensionRoute = ExtensionRouteImport.update({
   path: '/extension',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
+  id: '/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InsightsRoute = InsightsRouteImport.update({
   id: '/insights',
   path: '/insights',
@@ -70,9 +79,19 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProfileRoute = ProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ReferralsRoute = ReferralsRouteImport.update({
   id: '/referrals',
   path: '/referrals',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResourcesRoute = ResourcesRouteImport.update({
@@ -83,6 +102,11 @@ const ResourcesRoute = ResourcesRouteImport.update({
 const RewardsRoute = RewardsRouteImport.update({
   id: '/rewards',
   path: '/rewards',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SecurityRoute = SecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -137,12 +161,16 @@ export interface FileRoutesByFullPath {
   '/advertiser': typeof AdvertiserRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/extension': typeof ExtensionRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/insights': typeof InsightsRoute
   '/payouts': typeof PayoutsRoute
   '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
   '/referrals': typeof ReferralsRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/resources': typeof ResourcesRoute
   '/rewards': typeof RewardsRoute
+  '/security': typeof SecurityRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/simulator': typeof SimulatorRoute
@@ -158,12 +186,16 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminRoute
   '/dashboard': typeof DashboardRoute
   '/extension': typeof ExtensionRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/insights': typeof InsightsRoute
   '/payouts': typeof PayoutsRoute
   '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
   '/referrals': typeof ReferralsRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/resources': typeof ResourcesRoute
   '/rewards': typeof RewardsRoute
+  '/security': typeof SecurityRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/simulator': typeof SimulatorRoute
@@ -181,12 +213,16 @@ export interface FileRoutesById {
   '/advertiser': typeof AdvertiserRouteWithChildren
   '/dashboard': typeof DashboardRoute
   '/extension': typeof ExtensionRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/insights': typeof InsightsRoute
   '/payouts': typeof PayoutsRoute
   '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
   '/referrals': typeof ReferralsRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/resources': typeof ResourcesRoute
   '/rewards': typeof RewardsRoute
+  '/security': typeof SecurityRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/simulator': typeof SimulatorRoute
@@ -205,12 +241,16 @@ export interface FileRouteTypes {
     | '/advertiser'
     | '/dashboard'
     | '/extension'
+    | '/forgot-password'
     | '/insights'
     | '/payouts'
     | '/privacy'
+    | '/profile'
     | '/referrals'
+    | '/reset-password'
     | '/resources'
     | '/rewards'
+    | '/security'
     | '/sign-in'
     | '/sign-up'
     | '/simulator'
@@ -226,12 +266,16 @@ export interface FileRouteTypes {
     | '/admin'
     | '/dashboard'
     | '/extension'
+    | '/forgot-password'
     | '/insights'
     | '/payouts'
     | '/privacy'
+    | '/profile'
     | '/referrals'
+    | '/reset-password'
     | '/resources'
     | '/rewards'
+    | '/security'
     | '/sign-in'
     | '/sign-up'
     | '/simulator'
@@ -248,12 +292,16 @@ export interface FileRouteTypes {
     | '/advertiser'
     | '/dashboard'
     | '/extension'
+    | '/forgot-password'
     | '/insights'
     | '/payouts'
     | '/privacy'
+    | '/profile'
     | '/referrals'
+    | '/reset-password'
     | '/resources'
     | '/rewards'
+    | '/security'
     | '/sign-in'
     | '/sign-up'
     | '/simulator'
@@ -271,12 +319,16 @@ export interface RootRouteChildren {
   AdvertiserRoute: typeof AdvertiserRouteWithChildren
   DashboardRoute: typeof DashboardRoute
   ExtensionRoute: typeof ExtensionRoute
+  ForgotPasswordRoute: typeof ForgotPasswordRoute
   InsightsRoute: typeof InsightsRoute
   PayoutsRoute: typeof PayoutsRoute
   PrivacyRoute: typeof PrivacyRoute
+  ProfileRoute: typeof ProfileRoute
   ReferralsRoute: typeof ReferralsRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   ResourcesRoute: typeof ResourcesRoute
   RewardsRoute: typeof RewardsRoute
+  SecurityRoute: typeof SecurityRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
   SimulatorRoute: typeof SimulatorRoute
@@ -323,6 +375,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ExtensionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/forgot-password': {
+      id: '/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/forgot-password'
+      preLoaderRoute: typeof ForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/insights': {
       id: '/insights'
       path: '/insights'
@@ -344,11 +403,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/profile': {
+      id: '/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof ProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/referrals': {
       id: '/referrals'
       path: '/referrals'
       fullPath: '/referrals'
       preLoaderRoute: typeof ReferralsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/resources': {
@@ -363,6 +436,13 @@ declare module '@tanstack/react-router' {
       path: '/rewards'
       fullPath: '/rewards'
       preLoaderRoute: typeof RewardsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/security': {
+      id: '/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof SecurityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -451,12 +531,16 @@ const rootRouteChildren: RootRouteChildren = {
   AdvertiserRoute: AdvertiserRouteWithChildren,
   DashboardRoute: DashboardRoute,
   ExtensionRoute: ExtensionRoute,
+  ForgotPasswordRoute: ForgotPasswordRoute,
   InsightsRoute: InsightsRoute,
   PayoutsRoute: PayoutsRoute,
   PrivacyRoute: PrivacyRoute,
+  ProfileRoute: ProfileRoute,
   ReferralsRoute: ReferralsRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   ResourcesRoute: ResourcesRoute,
   RewardsRoute: RewardsRoute,
+  SecurityRoute: SecurityRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
   SimulatorRoute: SimulatorRoute,

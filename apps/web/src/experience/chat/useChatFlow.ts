@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { requiredViewSec } from "@meantime/shared";
 import { demoResponse, type DemoResponse } from "../chatResponses";
 import type { Creative } from "../components/AdBox";
 
@@ -32,6 +33,15 @@ export interface ChatFlow {
   kind: "ad" | "insight";
 }
 
+/**
+ * One reading of the web pause state, matching the extension: a timed pause
+ * lifts on its own when `pausedUntil` passes, whatever `enabled` says; with no
+ * end time, `enabled: false` means off until turned back on.
+ */
+export function isPausedNow(settings: Pick<ChatSettings, "enabled" | "pausedUntil">, now = Date.now()): boolean {
+  return settings.pausedUntil != null ? settings.pausedUntil > now : !settings.enabled;
+}
+
 const empty: ChatFlow = {
   phase: "idle",
   elapsed: 0,
@@ -55,6 +65,7 @@ export function useChatFlow({
   platform,
   responseSeconds = 6,
   onActivity,
+  holdRef,
 }: {
   campaign?: { duration_seconds: number; variants: Creative[] } | null;
   variantIndex?: number;
@@ -62,6 +73,12 @@ export function useChatFlow({
   platform: string;
   responseSeconds?: number;
   onActivity?: (running: boolean) => void;
+  /**
+   * True while the pointer is on the pill. As in the extension, a first token
+   * under the cursor does not close the ad: the clock keeps running, and the
+   * view completes if it reaches its duration before the pointer leaves.
+   */
+  holdRef?: { readonly current: boolean };
 }) {
   const [flow, setFlow] = useState<ChatFlow>(empty);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -101,9 +118,8 @@ export function useChatFlow({
 
   const start = (prompt: string) => {
     if (flow.phase === "thinking" || flow.phase === "starting" || !prompt.trim()) return;
-    const duration = campaign?.duration_seconds ?? 5;
-    const isPaused = !settings.enabled || (settings.pausedUntil != null && settings.pausedUntil > Date.now());
-    const active = !isPaused && settings.platforms.includes(platform);
+    const duration = requiredViewSec(campaign?.duration_seconds);
+    const active = !isPausedNow(settings) && settings.platforms.includes(platform);
     const kind = settings.mode === "insights" ? "insight" : "ad";
     const response = demoResponse(prompt);
     clear();
@@ -122,7 +138,9 @@ export function useChatFlow({
       const elapsed = (performance.now() - began) / 1000;
       const aiDone = elapsed >= responseSeconds;
       patch({ elapsed, aiDone });
-      const short = kind === "ad" && settings.display_mode === "wait_time_only" && aiDone && responseSeconds < duration;
+      const held = holdRef?.current === true;
+      const short =
+        kind === "ad" && settings.display_mode === "wait_time_only" && aiDone && elapsed < duration && !held;
       const reached = kind === "insight" ? aiDone : elapsed >= duration;
       if (short) {
         cancel("below_threshold");

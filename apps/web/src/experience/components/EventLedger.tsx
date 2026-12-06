@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { Check, CircleDashed, Clock3 } from "lucide-react";
+import { Check, CircleDashed } from "lucide-react";
+import { VIEW_OUTCOME_COPY, isViewOutcome } from "@meantime/shared";
 import type { EventView } from "../store";
 import { money } from "../store";
 
-const FILTERS = ["All", "Verified", "Pending", "Void"] as const;
+const FILTERS = ["All", "Credited", "Not counted"] as const;
+type Filter = (typeof FILTERS)[number];
 
 function timeAgo(at: number): string {
   const diff = Date.now() - at;
@@ -15,6 +17,20 @@ function timeAgo(at: number): string {
   return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+function matches(filter: Filter, e: EventView): boolean {
+  if (filter === "All") return true;
+  if (filter === "Credited") return e.status === "credited";
+  return e.kind === "ad" && e.status !== "credited";
+}
+
+/** Chip label and the member-facing reason a view did or did not pay. */
+function describe(e: EventView): { label: string; reason: string | null } {
+  if (e.kind === "insight") return { label: "Insight", reason: null };
+  if (!isViewOutcome(e.status)) return { label: e.status, reason: null };
+  const copy = VIEW_OUTCOME_COPY[e.status];
+  return { label: copy.label, reason: e.status === "credited" ? null : copy.member };
+}
+
 export function EventLedger({
   events,
   compact = false,
@@ -24,36 +40,31 @@ export function EventLedger({
   compact?: boolean;
   id?: string;
 }) {
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]>("All");
-  const rows = events
-    .filter((e) =>
-      filter === "All"
-        ? true
-        : filter === "Verified"
-          ? e.status === "verified"
-          : filter === "Pending"
-            ? e.status === "pending"
-            : e.status === "void",
-    )
-    .slice(0, compact ? 4 : 50);
+  const [filter, setFilter] = useState<Filter>("All");
+  const rows = events.filter((e) => matches(filter, e)).slice(0, compact ? 4 : 50);
 
   return (
-    <div className="event-ledger" data-testid={id}>
+    <section className="panel event-ledger" data-testid={id}>
+      <div className="panel-header">
+        <h2>Impression ledger</h2>
+        <span className="mono">{rows.length === 1 ? "1 EVENT" : `${rows.length} EVENTS`}</span>
+      </div>
       {!compact && (
         <div className="ledger-toolbar">
-          <div className="segmented">
+          <div className="segmented-switch" role="group" aria-label="Filter impressions">
             {FILTERS.map((f) => (
               <button
                 key={f}
-                className={filter === f ? "active" : ""}
+                type="button"
+                aria-pressed={filter === f}
+                className={filter === f ? "selected" : ""}
                 onClick={() => setFilter(f)}
-                data-testid={`ledger-filter-${f.toLowerCase()}`}
+                data-testid={`ledger-filter-${f.toLowerCase().replace(" ", "-")}`}
               >
                 {f}
               </button>
             ))}
           </div>
-          <span className="ledger-count mono">{rows.length} events</span>
         </div>
       )}
       <div className="ledger-table">
@@ -61,7 +72,7 @@ export function EventLedger({
           <span>Time</span>
           <span>Surface</span>
           <span>Session</span>
-          <span>Verified</span>
+          <span>On screen</span>
           <span>Status</span>
           <span>Value</span>
         </div>
@@ -69,36 +80,46 @@ export function EventLedger({
           <div className="ledger-empty">
             <CircleDashed size={18} />
             <p>
-              No verified impressions yet. Earnings appear here after the extension reports 5 seconds of
-              confirmed viewport time.
+              {events.length === 0
+                ? "No ad views yet. Each view appears here once the extension reports it, with the reason if it did not count."
+                : filter === "Credited"
+                  ? "No credited views in this list yet."
+                  : "Every ad view in this list was credited."}
             </p>
           </div>
         )}
-        {rows.map((e) => (
-          <div className="ledger-row" key={e.id} data-testid={`ledger-row-${e.id}`}>
-            <span className="mono dim">{timeAgo(e.at)}</span>
-            <span>
-              <b>{e.kind === "ad" ? e.title : e.title}</b>
-              <small>
-                {e.platform} · v{e.variant} · {e.slot}
-              </small>
-            </span>
-            <span className="dim mono">{e.id.slice(0, 6).toUpperCase()}</span>
-            <span className="mono">
-              {(e.watched_seconds / 1000).toFixed(1)}s / {(e.required_seconds / 1000).toFixed(0)}s
-            </span>
-            <span>
-              <span className={`status ${e.status}`}>
-                {e.status === "verified" ? <Check size={11} /> : e.status === "pending" ? <Clock3 size={11} /> : null}
-                {e.status}
+        {rows.map((e) => {
+          const { label, reason } = describe(e);
+          const credited = e.status === "credited";
+          return (
+            <div className="ledger-row" key={e.id} data-testid={`ledger-row-${e.id}`}>
+              <span className="mono dim">{timeAgo(e.at)}</span>
+              <span>
+                <b>{e.title}</b>
+                <small>
+                  {e.kind === "insight" ? "Insight" : `${e.platform} · v${e.variant} · slot ${e.slot}`}
+                </small>
+                {reason && (
+                  <small className="ledger-reason" data-testid={`ledger-reason-${e.id}`}>
+                    {reason}
+                  </small>
+                )}
               </span>
-            </span>
-            <span className={`mono amount ${e.status === "verified" ? "positive" : ""}`}>
-              {money(e.amount_mills, 3)}
-            </span>
-          </div>
-        ))}
+              <span className="dim mono">{e.id.slice(0, 6).toUpperCase()}</span>
+              <span className="mono">
+                {e.kind === "ad" ? `${e.watched_seconds.toFixed(1)}s / ${e.required_seconds}s` : "—"}
+              </span>
+              <span>
+                <span className={`status ${credited ? "credited" : e.kind === "ad" ? "missed" : ""}`} title={reason ?? undefined}>
+                  {credited && <Check size={11} />}
+                  {label}
+                </span>
+              </span>
+              <span className={`mono amount ${credited ? "positive" : ""}`}>{money(e.amount_mills, 4)}</span>
+            </div>
+          );
+        })}
       </div>
-    </div>
+    </section>
   );
 }

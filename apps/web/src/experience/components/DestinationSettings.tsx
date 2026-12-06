@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
-import { Landmark, Wallet, ShieldCheck, Save } from "lucide-react";
+import { Landmark, Wallet, ShieldCheck, Save, Smartphone } from "lucide-react";
 import { toast } from "sonner";
+import { isNepalWalletMethod, normalizeNepalWalletId } from "@meantime/shared/constants";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../ui/dialog";
 import { useStore } from "../store";
 
-const METHODS = ["wise", "paypal"] as const;
+/** What each payout rail is called on the payouts page and in history. */
+export const PAYOUT_METHOD_LABEL: Record<string, string> = {
+  wise: "Bank transfer",
+  paypal: "Digital wallet",
+  esewa: "eSewa",
+  khalti: "Khalti",
+};
 
 export function DestinationSettings({
   open,
@@ -24,7 +31,10 @@ export function DestinationSettings({
     last4: "",
     address: "",
   });
-  const bank = method === METHODS[0];
+  const bank = method === "wise";
+  // eSewa and Khalti are keyed by the holder's Nepali mobile number and paid
+  // out in rupees by an operator.
+  const nepal = isNepalWalletMethod(method);
 
   useEffect(() => {
     if (!open || !state) return;
@@ -43,9 +53,18 @@ export function DestinationSettings({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    let address = draft.address;
+    if (nepal) {
+      const walletId = normalizeNepalWalletId(draft.address);
+      if (!walletId) {
+        toast.error("Enter the 10-digit mobile number the wallet is registered to.");
+        return;
+      }
+      address = walletId;
+    }
     setBusy(true);
     try {
-      await action("/me/payouts/destination", { ...draft, method }, "put");
+      await action("/me/payouts/destination", { ...draft, address, method }, "put");
       toast.success("Destination saved.");
       onOpenChange(false);
     } catch {
@@ -60,19 +79,23 @@ export function DestinationSettings({
       <DialogContent className="destination-settings-modal" data-testid="destination-settings">
         <DialogTitle>Your payout destination.</DialogTitle>
         <DialogDescription>
-          Only the bank name and last four digits are stored. Never enter a full account number.
+          {bank
+            ? "Only the bank name and last four digits are stored. Never enter a full account number."
+            : nepal
+              ? `Paid in rupees to the ${PAYOUT_METHOD_LABEL[method]} wallet registered to this mobile number.`
+              : "Paid in USD to this wallet. Double-check the address before saving."}
         </DialogDescription>
         <form onSubmit={submit}>
           <div className="destination-preview-card">
-            {bank ? <Landmark size={23} /> : <Wallet size={23} />}
+            {bank ? <Landmark size={23} /> : nepal ? <Smartphone size={23} /> : <Wallet size={23} />}
             <div>
               <span>{draft.label || "Your destination"}</span>
-              <strong>{bank ? draft.bank || "Bank transfer" : "Digital wallet"}</strong>
+              <strong>{bank ? draft.bank || "Bank transfer" : (PAYOUT_METHOD_LABEL[method] ?? "Digital wallet")}</strong>
             </div>
-            <b className="mono">{bank ? `•••• ${draft.last4 || "0000"}` : "USD"}</b>
+            <b className="mono">{bank ? `•••• ${draft.last4 || "0000"}` : nepal ? "NPR" : "USD"}</b>
           </div>
           <div className="destination-fields">
-            <label>
+            <label className={bank ? undefined : "destination-wide"}>
               Destination name
               <input
                 name="label"
@@ -127,6 +150,21 @@ export function DestinationSettings({
                   />
                 </label>
               </>
+            ) : nepal ? (
+              <label className="destination-wide">
+                {PAYOUT_METHOD_LABEL[method]} mobile number
+                <input
+                  name="address"
+                  data-testid="destination-address"
+                  value={draft.address}
+                  onChange={change}
+                  maxLength={20}
+                  inputMode="tel"
+                  autoComplete="tel-national"
+                  placeholder="98XXXXXXXX"
+                  required
+                />
+              </label>
             ) : (
               <label className="destination-wide">
                 Wallet address or email

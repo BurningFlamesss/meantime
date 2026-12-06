@@ -4,6 +4,7 @@ import argon2 from "argon2";
 import { createHash } from "node:crypto";
 import {
   advertiserLoginSchema,
+  mfaVerifySchema,
   advertiserRegisterSchema,
   refreshTokenSchema,
 } from "@meantime/shared";
@@ -11,6 +12,8 @@ import { advertisers, advertiserSessions } from "@meantime/shared/db";
 import type { AppContext } from "../context.js";
 import { randomToken, signAuthToken } from "../context.js";
 import { rateLimit } from "../rate-limit.js";
+import { parseMfaChallenge, signMfaChallenge, verifyMfaChallenge } from "../mfa.js";
+import { checkSecondFactor, isMfaEnabled } from "../mfa-store.js";
 
 const ACCESS_TTL_SECONDS = 60 * 60; // 1 hour; rotated by /advertiser/refresh
 const REFRESH_TTL_MS = 60 * 24 * 60 * 60 * 1000;
@@ -66,7 +69,7 @@ async function issueSession(
  */
 export async function advertiserAuthRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post("/advertiser/register", async (req, reply) => {
-    if (!rateLimit(req, reply, "advertiser_register", 8, 600_000)) return;
+    if (!(await rateLimit(req, reply, "advertiser_register", 8, 600_000))) return;
     const body = advertiserRegisterSchema.parse(req.body);
 
     const existing = await ctx.db
@@ -92,7 +95,7 @@ export async function advertiserAuthRoutes(app: FastifyInstance, ctx: AppContext
   });
 
   app.post("/advertiser/login", async (req, reply) => {
-    if (!rateLimit(req, reply, "advertiser_login", 10, 600_000)) return;
+    if (!(await rateLimit(req, reply, "advertiser_login", 10, 600_000))) return;
     const body = advertiserLoginSchema.parse(req.body);
 
     const [advertiser] = await ctx.db
@@ -103,7 +106,45 @@ export async function advertiserAuthRoutes(app: FastifyInstance, ctx: AppContext
     if (!advertiser || !(await argon2.verify(advertiser.passwordHash, body.password))) {
       return reply.code(401).send({ error: "invalid_credentials" });
     }
+    if (await isMfaEnabled(ctx, "advertiser", advertiser.id)) {
+      return {
+        mfaRequired: true,
+        mfaToken: signMfaChallenge(
+          ctx.env.JWT_SECRET,
+          "advertiser",
+          advertiser.id,
+          advertiser.passwordHash,
+          Date.now(),
+        ),
+      };
+    }
 
+    return issueSession(ctx, advertiser);
+  });
+
+  app.post("/advertiser/mfa/verify", async (req, reply) => {
+    if (!(await rateLimit(req, reply, "advertiser_mfa", 10, 600_000))) return;
+    const body = mfaVerifySchema.parse(req.body);
+    const challenge = parseMfaChallenge(body.mfaToken);
+    if (!challenge || challenge.kind !== "advertiser") {
+      return reply.code(401).send({ error: "mfa_challenge_expired" });
+    }
+    if (!(await rateLimit(req, reply, "advertiser_mfa_subject", 10, 600_000, challenge.subjectId))) return;
+    const [advertiser] = await ctx.db
+      .select()
+      .from(advertisers)
+      .where(eq(advertisers.id, challenge.subjectId))
+      .limit(1);
+    if (
+      !advertiser ||
+      !verifyMfaChallenge(ctx.env.JWT_SECRET, challenge, advertiser.passwordHash, Date.now())
+    ) {
+      return reply.code(401).send({ error: "mfa_challenge_expired" });
+    }
+    const check = await checkSecondFactor(ctx, "advertiser", advertiser.id, body.code);
+    if (!check.ok && check.reason === "invalid_code") {
+      return reply.code(401).send({ error: "invalid_mfa_code" });
+    }
     return issueSession(ctx, advertiser);
   });
 
@@ -113,7 +154,7 @@ export async function advertiserAuthRoutes(app: FastifyInstance, ctx: AppContext
    * silently extending a stolen session.
    */
   app.post("/advertiser/refresh", async (req, reply) => {
-    if (!rateLimit(req, reply, "advertiser_refresh", 60, 60_000)) return;
+    if (!(await rateLimit(req, reply, "advertiser_refresh", 60, 60_000))) return;
     const body = refreshTokenSchema.parse(req.body);
     const hash = hashRefreshToken(body.refreshToken);
 
@@ -172,7 +213,7 @@ export async function advertiserAuthRoutes(app: FastifyInstance, ctx: AppContext
   });
 
   app.post("/advertiser/logout", async (req, reply) => {
-    if (!rateLimit(req, reply, "advertiser_logout", 60, 60_000)) return;
+    if (!(await rateLimit(req, reply, "advertiser_logout", 60, 60_000))) return;
     const body = refreshTokenSchema.parse(req.body);
     await ctx.db
       .update(advertiserSessions)

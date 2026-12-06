@@ -2,6 +2,7 @@ import {
   MIN_VIEWABLE_MS,
   PACING,
   ROTATION,
+  requiredViewSec,
   type CloseReason,
   type ImpressionEvent,
   type Insight,
@@ -15,9 +16,11 @@ import { AdWidget } from "../lib/ad-widget";
 import { InsightWidget } from "../lib/insight-widget";
 import { observeSiteTheme, resolveWidgetTheme } from "../lib/theme";
 import { PohiCollector } from "../lib/pohi";
+import { debugLog } from "../lib/mode";
 import {
   getCachedSettings,
   getSettings,
+  isSiteEnabled,
   PAUSE_UNTIL_RESTART,
   pauseState,
   saveSettings,
@@ -56,7 +59,7 @@ export default defineContentScript({
   main() {
     const adapter = resolveAdapter(location.hostname, location.pathname);
     if (!adapter) return;
-    console.info("[MeanTime] Active on", location.hostname);
+    debugLog("[MeanTime] Active on", location.hostname);
     const controller = new MeanTimeController(adapter);
     controller.start();
   },
@@ -72,11 +75,12 @@ class MeanTimeController {
   private composerWaitTimer: number | null = null;
   private inFlight = false;
   private preSubmitUserMsgKey: string | HTMLElement | null = null;
-  private reanchorObserver: MutationObserver | null = null;
   private themeCleanup: (() => void) | null = null;
 
   private activeWidget: AdWidget | null = null;
   private activeInsight: InsightWidget | null = null;
+  /** Polls for the answer's first output so an insight steps aside for it. */
+  private insightWatchTimer: number | null = null;
   private activeLease: {
     impressionId: string;
     submittedAt: number;
@@ -232,15 +236,19 @@ class MeanTimeController {
   private async onPromptSubmitted(source: TriggerSource): Promise<void> {
     // Focus gating: only activate when the matching site has focus
     if (document.hidden) {
-      console.info("[MeanTime] Tab not focused, skipping ad");
+      debugLog("[MeanTime] Tab not focused, skipping ad");
       return;
     }
     if (this.inFlight || this.activeWidget) return; // one ad at a time
-    console.info(`[MeanTime] Prompt detected (${source})`);
+    debugLog(`[MeanTime] Prompt detected (${source})`);
 
     const settings = getCachedSettings();
     if (pauseState(settings).paused) {
-      console.info("[MeanTime] Ads paused in settings");
+      debugLog("[MeanTime] Ads paused in settings");
+      return;
+    }
+    if (!isSiteEnabled(settings, this.adapter.platformId)) {
+      debugLog("[MeanTime] Turned off for this site in settings");
       return;
     }
 
@@ -259,8 +267,7 @@ class MeanTimeController {
 
     this.inFlight = true;
     this.clearRotationTimer();
-    this.activeInsight?.destroy();
-    this.activeInsight = null;
+    this.dismissInsight();
     this.sessionId = uuidv4();
     this.rotationIndex = 0;
     this.sessionStartedAt = Date.now();
@@ -291,9 +298,18 @@ class MeanTimeController {
     };
 
     try {
+      // Insights only: nothing is earned, so no pacing and no ad lease.
+      if (settings.contentMode === "insights") {
+        const resolved = await this.waitForMountPoint(settings.placement);
+        if (resolved?.target) {
+          await this.mountInsightFallback(resolved.target, resolved.placement, initialAiNode);
+        }
+        return;
+      }
+
       const allowed = await pacingPromise;
       if (!allowed) {
-        console.info("[MeanTime] Pacing threshold reached");
+        debugLog("[MeanTime] Pacing threshold reached");
         return;
       }
 
@@ -313,7 +329,7 @@ class MeanTimeController {
       const ad = await adPromise;
       if (!ad) {
         console.warn("[MeanTime] No ad available; checking the insight fallback");
-        await this.mountInsightFallback(mountPoint, actualPlacement);
+        await this.mountInsightFallback(mountPoint, actualPlacement, initialAiNode);
         return;
       }
 
@@ -352,8 +368,8 @@ class MeanTimeController {
           }
         },
         onEarned: () => {
-          console.info(
-            `[MeanTime] ${(ad.durationSec ?? 5)}s view verified and still visible – impression earned!`,
+          debugLog(
+            `[MeanTime] ${requiredViewSec(ad.durationSec)}s view verified and still visible – impression earned!`,
           );
           // settle() destroys this widget and then schedules a replacement, so
           // a rotation can never race the previous ad's teardown.
@@ -371,7 +387,7 @@ class MeanTimeController {
     try {
       widget.mount(mountPoint, actualPlacement, resolvedTheme, this.adapter.platformId);
       void this.bumpAdCounter().catch(() => undefined);
-      console.info(
+      debugLog(
         "[MeanTime] Ad mounted successfully:",
         ad.headline,
         "at",
@@ -403,7 +419,6 @@ class MeanTimeController {
       pendingClose: null,
     };
     this.pohi.reset();
-    this.watchReanchor(actualPlacement);
     this.armWatchdogs(widget);
     this.watchGeneration(widget, initialAiNode);
   }
@@ -489,6 +504,7 @@ class MeanTimeController {
   private async mountInsightFallback(
     mountPoint: MountTarget | HTMLElement,
     actualPlacement: Placement,
+    initialAiNode: HTMLElement | null,
   ): Promise<void> {
     const res = (await chrome.runtime
       .sendMessage({ type: "get_insight" })
@@ -499,7 +515,7 @@ class MeanTimeController {
     const widget = new InsightWidget(
       insight,
       {
-        onDismiss: () => undefined,
+        onDismiss: () => this.stopInsightWatch(),
         onClickCta: () => {
           void chrome.runtime
             .sendMessage({ type: "insight_click", insightId: insight.id })
@@ -511,9 +527,68 @@ class MeanTimeController {
     try {
       widget.mount(mountPoint, actualPlacement, this.adapter.platformId);
       this.activeInsight = widget;
+      this.watchInsight(widget, initialAiNode);
     } catch {
       widget.destroy();
     }
+  }
+
+  /**
+   * An insight earns nothing, so it never outstays the wait: it closes on the
+   * answer's first output, unless the pointer is on it, in which case it
+   * closes when the pointer leaves. A 250 ms poll (no observer) bounded by
+   * MAX_AD_LIFETIME_MS keeps this cheap; a host the site re-renders away is
+   * re-anchored once a second.
+   */
+  private watchInsight(widget: InsightWidget, initialAiNode: HTMLElement | null): void {
+    this.stopInsightWatch();
+    const startedAt = Date.now();
+    let outputSeen = false;
+    let lastAnchorCheck = 0;
+    this.insightWatchTimer = window.setInterval(() => {
+      if (this.activeInsight !== widget) {
+        this.stopInsightWatch();
+        return;
+      }
+      const now = Date.now();
+      if (now - startedAt > MAX_AD_LIFETIME_MS) {
+        this.dismissInsight();
+        return;
+      }
+      if (!widget.host.isConnected && now - lastAnchorCheck >= 1_000) {
+        lastAnchorCheck = now;
+        const slot =
+          widget.host.dataset.placement === "above_composer"
+            ? this.adapter.getAboveComposerSlot()
+            : this.adapter.getThinkingSlot();
+        if (slot) widget.reanchor(slot);
+        if (!widget.host.isConnected) {
+          this.dismissInsight();
+          return;
+        }
+      }
+      if (!outputSeen) {
+        const latest = this.adapter.findLatestAiMessage();
+        const textLen = latest?.textContent?.trim().length ?? 0;
+        outputSeen =
+          latest !== null &&
+          (latest !== initialAiNode ? textLen > 0 : textLen > this.initialAiTextLen);
+      }
+      if (outputSeen && !widget.host.matches(":hover")) this.dismissInsight();
+    }, 250);
+  }
+
+  private stopInsightWatch(): void {
+    if (this.insightWatchTimer !== null) {
+      clearInterval(this.insightWatchTimer);
+      this.insightWatchTimer = null;
+    }
+  }
+
+  private dismissInsight(): void {
+    this.stopInsightWatch();
+    this.activeInsight?.destroy();
+    this.activeInsight = null;
   }
 
   private endSession(): void {
@@ -612,40 +687,6 @@ class MeanTimeController {
         "main, [data-app-shell-focus-area='main'], div[data-thread-user-message-navigation-content], .thread-scroll-container",
       ) ?? document.body;
     return { target: main, placement: "thinking_indicator" };
-  }
-
-  /**
-   * Reassert anchor on SPA thread rebuilds or navigation (e.g. ChatGPT / to /c/<id>).
-   */
-  private watchReanchor(placement: Placement): void {
-    this.reanchorObserver?.disconnect();
-
-    // Focus gating for reanchor: only watch when the site has focus
-    const shouldWatch = () => !document.hidden;
-
-    this.reanchorObserver = new MutationObserver(() => {
-      if (!this.activeWidget || this.activeLease?.closed) return;
-      if (!shouldWatch()) return;
-      if (placement === "above_composer") {
-        const slot = this.adapter.getAboveComposerSlot();
-        if (slot) this.activeWidget.reanchor(slot);
-        return;
-      }
-      const latest = this.adapter.findLatestUserMessage();
-      if (!latest) return;
-      const slot = this.adapter.getThinkingSlot();
-      if (slot) this.activeWidget.reanchor(slot);
-    });
-
-    // Only observe when the site has focus
-    if (shouldWatch()) {
-      this.reanchorObserver.observe(document.body, { childList: true, subtree: true });
-    }
-  }
-
-  private stopWatchingReanchor(): void {
-    this.reanchorObserver?.disconnect();
-    this.reanchorObserver = null;
   }
 
   /* --------------------------- generation watch -------------------------- */
@@ -827,14 +868,13 @@ class MeanTimeController {
     if (reason !== "earned") this.endSession();
     this.teardownObserver();
     this.clearWatchdogs();
-    this.stopWatchingReanchor();
     if (this.themeCleanup) {
       this.themeCleanup();
       this.themeCleanup = null;
     }
     this.preSubmitUserMsgKey = null;
 
-    const requiredMs = (widget.ad.durationSec ?? 5) * 1_000;
+    const requiredMs = requiredViewSec(widget.ad.durationSec) * 1_000;
     const cumulativeVisibleMs = Math.min(MAX_EVENT_MS, Math.round(widget.timer.cumulativeMs));
     const earned = cumulativeVisibleMs >= requiredMs;
     const aiWaitDurationMs = Math.min(
@@ -869,7 +909,7 @@ class MeanTimeController {
       hoverIntentional,
       closedReason: reason,
       earned,
-      durationSec: widget.ad.durationSec ?? 5,
+      durationSec: requiredViewSec(widget.ad.durationSec),
       pohi: {
         ...lease.pohiAtSubmit,
         aiMutationVerified,

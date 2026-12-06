@@ -1,12 +1,15 @@
 import { useState } from "react";
-import { Copy, Check, Users, ArrowUpRight, Plus, Gift, Link2 } from "lucide-react";
+import { Copy, Check, Users, Gift, Link2, Clock } from "lucide-react";
+import { REFERRED_BONUS_MICRO, REFERRER_BONUS_TIERS_MICRO, STARTER_VEST_EARNINGS_MICRO } from "@meantime/shared";
 import { toast as toaster } from "sonner";
 import { PageHeader } from "../components/PageHeader";
 import { Ring, Segments } from "../components/Meters";
 import { useStore, money } from "../store";
 import { Protected } from "../Protected";
 
-const VEST_MICROS = 1_000_000; // $1.00 (invariant 15), not the reference's $3.90
+const VEST_MICROS = STARTER_VEST_EARNINGS_MICRO; // $5.00 (invariant 15)
+const usd = (micro: number) => money(micro / 1000);
+const TIERS = REFERRER_BONUS_TIERS_MICRO.map(usd);
 
 export function ReferralsPage() {
   return (
@@ -17,9 +20,8 @@ export function ReferralsPage() {
 }
 
 function ReferralsBody() {
-  const { state, action } = useStore();
+  const { state } = useStore();
   const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
 
   if (!state) return null;
   const p = state.profile;
@@ -39,27 +41,12 @@ function ReferralsBody() {
     }
   };
 
-  const act = async (id: string, verb: string) => {
-    if (!id) return;
-    setBusy(id);
-    try {
-      await action(`/me/referrals/${id}/${verb}`, undefined, "post");
-      if (verb === "claim") {
-        toaster.success("Referral bonus credited to your vault.");
-      }
-    } catch {
-      // store surfaces its own toast
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
     <div className="page-container">
       <PageHeader
         eyebrow="YOUR CIRCLE / REFERRALS"
         title="Good company. Better meantime."
-        description="$1 for every qualifying referral."
+        description={`Up to ${TIERS[0]} for every friend who reaches ${usd(VEST_MICROS)}.`}
       />
 
       <section className="referral-intro">
@@ -83,8 +70,9 @@ function ReferralsBody() {
             </button>
           </div>
           <span className="referral-terms">
-            A referral vests after $1.00 in verified ad revenue. Each qualifying referral can be
-            claimed once.
+            Your first qualifying referral pays {TIERS[0]}, the second {TIERS[1]}, the third {TIERS[2]},
+            and every one after that {TIERS[3]}. Your friend gets {usd(REFERRED_BONUS_MICRO)} too. Both
+            are paid automatically once they earn {usd(VEST_MICROS)} from verified views.
           </span>
         </div>
         <div className="referral-stats">
@@ -115,8 +103,14 @@ function ReferralsBody() {
       <section className="panel">
         <div className="panel-header">
           <h2>Your circle.</h2>
-          <span>MEAN TIME</span>
+          <span className="mono">{refs.length === 1 ? "1 MEMBER" : `${refs.length} MEMBERS`}</span>
         </div>
+        {refs.length === 0 && (
+          <p className="referrals-empty" data-testid="referrals-empty">
+            No one in your circle yet. Share your link; each person who signs up with it appears here
+            with their progress toward the {usd(VEST_MICROS)} vesting mark.
+          </p>
+        )}
         <div className="referrals-grid">
           {refs.map((r, i) => {
             const ready = r.verified_mills * 1000 >= VEST_MICROS;
@@ -146,10 +140,10 @@ function ReferralsBody() {
                     </span>
                   </Ring>
                   <div>
-                    <span>Verified revenue</span>
+                    <span>Verified earnings</span>
                     <strong className="mono" data-testid={`referral-revenue-${r.id}`}>
                       {money(r.verified_mills)}
-                      <small>/ $1.00</small>
+                      <small>/ {usd(VEST_MICROS)}</small>
                     </strong>
                   </div>
                 </div>
@@ -158,30 +152,15 @@ function ReferralsBody() {
                   id={`referral-meter-${r.id}`}
                 />
                 {r.claimed ? (
-                  <button className="button secondary" data-testid={`referral-claimed-${r.id}`} disabled>
-                    <Check size={14} />
-                    $1 credited
-                  </button>
+                  <span className="referral-awaiting" data-testid={`referral-claimed-${r.id}`}>
+                    <Check size={14} /> Bonus credited
+                  </span>
                 ) : ready ? (
-                  <button
-                    className="button primary"
-                    disabled={busy === r.id}
-                    data-testid={`referral-claim-${r.id}`}
-                    onClick={() => act(r.id, "claim")}
-                  >
-                    Claim $1 credit
-                    <ArrowUpRight size={14} />
-                  </button>
-                ) : r.sample ? (
-                  <button
-                    className="button secondary"
-                    disabled={busy === r.id}
-                    data-testid={`referral-simulate-${r.id}`}
-                    onClick={() => act(r.id, "activity")}
-                  >
-                    <Plus size={14} />
-                    Simulate activity
-                  </button>
+                  // Paid in the settlement that crossed the mark; this shows only
+                  // while the platform's share of their spend catches up.
+                  <span className="referral-awaiting" data-testid={`referral-vesting-${r.id}`}>
+                    <Clock size={14} /> Paying out with their next verified view
+                  </span>
                 ) : (
                   <span className="referral-awaiting">Awaiting verified views</span>
                 )}

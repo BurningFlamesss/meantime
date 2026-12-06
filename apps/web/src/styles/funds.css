@@ -1,0 +1,101 @@
+/* funds: styles for this feature. */
+
+/* Balance strip: four figures and the toggle, then one line on what the
+   balance pays for. Loaded after admin.css, so it overrides the 3-figure grid. */
+.funds-strip.funds-strip-v2{grid-template-columns:repeat(4,minmax(0,auto)) auto;justify-content:space-between;row-gap:10px}
+.funds-strip-v2>.funds-strip-hint{grid-column:1/-1}
+.funds-figure-note{font-size:11px;line-height:1.4;color:#85858f;font-variant-numeric:tabular-nums}
+.funds-figure>strong.amber{color:var(--amber)}
+
+/* Open requests while the drawer is closed: one chip each, click for status. */
+.funds-open-strip{display:flex;flex-wrap:wrap;gap:8px;padding:0 18px 14px}
+.funds-open-strip>button{display:inline-flex;align-items:center;gap:10px;border:1px solid var(--line);background:#111115;border-radius:6px;padding:6px 10px;font-size:12px;color:#c6c6cf;transition:border-color .2s}
+.funds-open-strip>button:hover{border-color:#10b98155}
+.funds-open-strip>button>.mono{font-variant-numeric:tabular-nums}
+
+/* Amount → How to pay → Pay → Status. */
+.funds-steps{display:flex;gap:0;margin:0;padding:12px 18px;list-style:none;border-top:1px solid var(--line);overflow-x:auto}
+.funds-steps>li{display:flex;align-items:center;gap:8px;flex:1;min-width:max-content;font-size:12px;color:#6f6f7a;white-space:nowrap}
+.funds-steps>li+li::before{content:"";flex:0 0 18px;height:1px;background:var(--line);margin-right:4px}
+.funds-steps>li>span{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid #ffffff1f;font-size:11px}
+.funds-steps>li.current{color:#e3e3e9}
+.funds-steps>li.current>span{border-color:#10b98199;color:#5fd3a5}
+.funds-steps>li.done{color:#a7d9c2}
+.funds-steps>li.done>span{border-color:#10b98155;background:#0e2119;color:#5fd3a5}
+
+/* Step 2: one card per rail, each saying what happens and how long it takes. */
+.funds-methods-v2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.funds-methods-v2>button{display:flex;flex-direction:column;gap:6px;text-align:left;border:1px solid var(--line);background:#0e0e12;border-radius:7px;padding:11px 12px;color:#9a9aa5;transition:border-color .2s,background .2s}
+.funds-methods-v2>button:hover{border-color:#ffffff26}
+.funds-methods-v2>button.selected{border-color:#10b98199;background:#0e2119}
+.funds-method-head{display:flex;align-items:center;gap:8px;color:#e3e3e9}
+.funds-method-head>strong{font-size:13px;font-weight:500}
+.funds-method-head>.mono{margin-left:auto;font-size:10px;letter-spacing:.04em;color:#85858f;white-space:nowrap}
+.funds-methods-v2>button.selected .funds-method-head>svg,.funds-methods-v2>button.selected .funds-method-head>.mono{color:#5fd3a5}
+.funds-method-what{font-size:12px;line-height:1.5}
+
+/* Step 3 and 4 on an issued request. */
+.funds-back{padding-left:0}
+.funds-pay,.funds-status{display:flex;flex-direction:column;gap:12px;width:100%;border-top:1px solid var(--line);padding-top:14px}
+.funds-pay>.funds-step,.funds-status>.funds-step{margin-bottom:0}
+.funds-pay>.funds-label{margin-bottom:-4px}
+.funds-do{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.5;color:#c6c6cf}
+.funds-do>li::marker{color:#5fd3a5;font-family:'JetBrains Mono',monospace;font-size:11px}
+.funds-do strong{color:#5fd3a5;font-weight:500}
+.funds-status>.button{align-self:flex-start;padding-left:0}
+
+/* Per-request timeline. */
+.funds-timeline{margin:0;padding:0;list-style:none;display:flex;flex-direction:column}
+.funds-timeline>li{position:relative;display:flex;gap:12px;padding-bottom:14px}
+.funds-timeline>li:last-child{padding-bottom:0}
+.funds-timeline>li:not(:last-child)::after{content:"";position:absolute;left:8px;top:20px;bottom:2px;width:1px;background:var(--line)}
+.funds-timeline>li.done:not(:last-child)::after{background:#10b98155}
+.funds-timeline-dot{flex:none;display:grid;place-items:center;width:17px;height:17px;margin-top:1px;border-radius:50%;border:1px solid #ffffff26;background:#0d0d11;color:#0d0d11}
+.funds-timeline>li>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.funds-timeline strong{font-size:13px;font-weight:500;color:#85858f}
+.funds-timeline span:not(.funds-timeline-dot){font-size:12px;line-height:1.5;color:#7d7d8a;overflow-wrap:anywhere}
+.funds-timeline>li.done>.funds-timeline-dot{border-color:#10b981;background:#10b981}
+.funds-timeline>li.done strong{color:#d8d8e1}
+.funds-timeline>li.current>.funds-timeline-dot{border-color:#f59e0b;box-shadow:0 0 0 3px #f59e0b26}
+.funds-timeline>li.current strong{color:#ececf1}
+.funds-timeline>li.current span:not(.funds-timeline-dot){color:#b9b9c4}
+.funds-timeline>li.failed>.funds-timeline-dot{border-color:#f87171;background:#f87171}
+.funds-timeline>li.failed strong{color:#f8a5a5}
+.funds-timeline>li.failed span:not(.funds-timeline-dot){color:#d8b4b4}
+.funds-timeline>li.skipped strong{text-decoration:line-through;text-decoration-color:#ffffff33}
+
+/* Open requests: amount, state, and the reference to quote. */
+.funds-group+.funds-group{margin-top:20px}
+.funds-open{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.funds-open.active{border-left:2px solid #10b98199;padding-left:10px;margin-left:-12px}
+.funds-open-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.funds-open-top>strong{font-size:15px;font-weight:500;color:#ececf1;font-variant-numeric:tabular-nums}
+.funds-open-ref{display:flex;align-items:center;gap:8px}
+.funds-open-ref>.funds-label{margin-bottom:0}
+.funds-open-ref>.mono{font-size:14px;letter-spacing:.06em;color:#5fd3a5}
+.funds-open .funds-row-actions{margin-left:-6px}
+.funds-row-reason{grid-column:1/-1;margin:-2px 0 0;font-size:12px;line-height:1.5;color:#d8b4b4;overflow-wrap:anywhere}
+
+@media (max-width:1000px){
+  .funds-strip.funds-strip-v2{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .funds-strip-v2>.funds-strip-hint{grid-column:1/4;grid-row:2}
+  .funds-strip-v2>.button{grid-column:4;grid-row:2;justify-self:end}
+}
+@media (max-width:760px){
+  .funds-strip.funds-strip-v2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .funds-strip-v2>.funds-strip-hint{grid-column:1/-1;grid-row:auto}
+  .funds-strip-v2>.button{grid-column:1/-1;grid-row:auto;justify-self:stretch}
+  .funds-steps{padding:10px 14px}
+  .funds-steps>li+li::before{flex-basis:10px}
+  .funds-methods-v2{grid-template-columns:minmax(0,1fr)}
+  .funds-open-strip{padding:0 14px 12px}
+}
+
+/* Admin queue: a manual top-up card says what to check before crediting. */
+.deck-fund-claim{margin:0;font-size:13px;line-height:1.5;color:#a7d9c2}
+.deck-fund-claim.warn{color:var(--amber)}
+.deck-fund-checks{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:5px;font-size:13px;line-height:1.5;color:#c6c6cf}
+.deck-fund-checks>li::marker{color:#5fd3a5;font-family:'JetBrains Mono',monospace;font-size:11px}
+.deck-fund-checks strong{color:#ececf1;font-weight:500;overflow-wrap:anywhere}
+.deck-fund-decide{margin:0;font-size:12px;line-height:1.55;color:#85858f;border-top:1px solid var(--line);padding-top:10px}
+.deck-fund-decide>strong{color:#d8d8e1;font-weight:500}

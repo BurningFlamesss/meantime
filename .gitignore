@@ -4,6 +4,7 @@ dist/
 .wxt/
 .web-ext-artifacts/
 .turbo/
+.astro/
 apps/extension/chrome-mv3
 extension-unpacked
 reference-to-take
@@ -13,3 +14,7 @@ reference-to-take
 .env.*
 !.env.example
 coverage/
+
+# Offline GeoIP databases (fetched by pnpm geoip:update, CC BY 4.0)
+*.mmdb
+apps/api/data/geoip/

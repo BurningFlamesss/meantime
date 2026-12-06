@@ -15,12 +15,13 @@ import {
 } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
 import { Ring, Segments } from "../components/Meters";
-import { Sparkline, Heatmap, InterestRadar } from "../components/AnalyticsVisuals";
+import { Sparkline, Heatmap, InterestRadar, SUGGESTED_INTERESTS } from "../components/AnalyticsVisuals";
 import { EarningsTimeline } from "../components/EarningsTimeline";
 import { EventLedger } from "../components/EventLedger";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../ui/dialog";
 import { Protected } from "../Protected";
 import { money, useStore } from "../store";
+import { IS_DEV_MODE } from "../../lib/mode";
 
 export function DashboardPage() {
   return (
@@ -41,18 +42,30 @@ function DashboardBody() {
 
   const interests =
     interestMode === "Declared"
-      ? ["AI / ML", "Programming", "Hardware", "Cybersecurity", "Science", "Finance"]
+      ? [...new Set([...p.interests, ...SUGGESTED_INTERESTS])]
       : Object.keys(p.discovered);
+  const days = state.activity.daily.slice(period === "7" ? -7 : -30);
+  const hourly = period === "7" ? state.activity.hourly7 : state.activity.hourly30;
+  // Running total, so the sparkline reads as a balance building up.
+  let running = 0;
+  const cumulative = days.map((d) => (running += d.earnedMicro));
+  const activeDays = days.filter((d) => d.views > 0).length;
   const milestones = state.rewards.milestones;
-  const nextMilestone = milestones.find((m) => m.remaining > 0) ?? milestones[0];
+  const nextMilestone = milestones.find((m) => m.remainingMicro > 0) ?? milestones[milestones.length - 1];
+  const earnedMicro = state.rewards.earnedMicro;
+  const rewardPct = nextMilestone
+    ? Math.min(100, (earnedMicro / Math.max(1, nextMilestone.requiredEarningsMicro)) * 100)
+    : 0;
 
   return (
     <div className="page-container">
       <PageHeader eyebrow="YOUR TIME, WELL SPENT" title="A little ahead. Every day." description="Your MeanTime overview.">
-        <span className="sample-label" data-testid="dashboard-sample-label">
-          <FlaskConical size={12} />
-          Sample analytics
-        </span>
+        {IS_DEV_MODE ? (
+          <span className="sample-label" data-testid="dashboard-sample-label">
+            <FlaskConical size={12} />
+            Dev mode
+          </span>
+        ) : null}
         <select
           data-testid="dashboard-period"
           className="select-control"
@@ -76,7 +89,7 @@ function DashboardBody() {
             <span className="emerald">Ledger</span> available to withdraw
           </div>
           <div className="kpi-chart">
-            <Sparkline id="earnings-sparkline" values={period === "7" ? undefined : [15, 25, 18, 37, 40, 32, 58, 49, 77, 70, 90, 110]} />
+            <Sparkline id="earnings-sparkline" values={cumulative} />
           </div>
         </article>
         <article className="kpi-card">
@@ -91,7 +104,12 @@ function DashboardBody() {
           </div>
           <div className="kpi-foot">A little more living.</div>
           <div className="kpi-ring">
-            <Ring value={p.views > 0 ? Math.min(100, p.views) : 86} size={64} color="#22d3ee" label="Verified-view capture rate" />
+            <Ring
+              value={days.length ? (activeDays / days.length) * 100 : 0}
+              size={64}
+              color="#22d3ee"
+              label={`Active on ${activeDays} of the last ${days.length} days`}
+            />
           </div>
         </article>
         <article className="kpi-card">
@@ -140,9 +158,9 @@ function DashboardBody() {
         <section className="panel">
           <div className="panel-header">
             <h2>Your time, adding up.</h2>
-            <span>Sample earnings · {period === "7" ? "7 days" : "30 days"}</span>
+            <span>Verified earnings · {period === "7" ? "7 days" : "30 days"} · UTC</span>
           </div>
-          <EarningsTimeline period={period} />
+          <EarningsTimeline days={days} />
           <div className="earnings-bottomline">
             <span>
               <i />
@@ -200,9 +218,9 @@ function DashboardBody() {
         <section className="panel temporal-panel">
           <div className="panel-header">
             <h2>Your rhythm.</h2>
-            <span>Verified views · {period === "7" ? "This week" : "30-day aggregate"}</span>
+            <span>Verified views · {period === "7" ? "Last 7 days" : "30-day aggregate"}</span>
           </div>
-          <Heatmap variant={Number(period)} id="user-activity" />
+          <Heatmap id="user-activity" values={hourly} />
         </section>
         <section className="panel temporal-panel">
           <div className="panel-header">
@@ -221,32 +239,15 @@ function DashboardBody() {
               </span>
               <h3>{nextMilestone?.name ?? "Everyday momentum"}</h3>
               <span className="mono muted" data-testid="next-reward-progress">
-                {p.views} / {nextMilestone?.requiredVerifiedViews ?? 500} views
+                {money(earnedMicro / 1000)}
+                {nextMilestone ? ` / ${money(nextMilestone.requiredEarningsMicro / 1000)}` : ""} earned
               </span>
             </div>
-            <Ring
-              value={
-                nextMilestone
-                  ? Math.min(100, (p.views / nextMilestone.requiredVerifiedViews) * 100)
-                  : p.views / 5
-              }
-              size={66}
-            >
-              <span className="mono">
-                {Math.min(
-                  100,
-                  Math.round(
-                    nextMilestone ? (p.views / nextMilestone.requiredVerifiedViews) * 100 : p.views / 5,
-                  ),
-                )}
-                %
-              </span>
+            <Ring value={rewardPct} size={66}>
+              <span className="mono">{Math.floor(rewardPct)}%</span>
             </Ring>
           </div>
-          <Segments
-            value={nextMilestone ? (p.views / nextMilestone.requiredVerifiedViews) * 100 : p.views / 5}
-            id="next-reward-meter"
-          />
+          <Segments value={rewardPct} id="next-reward-meter" />
           <div className="platform-summary">
             <div>
               <span>Verified views</span>

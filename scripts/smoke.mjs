@@ -15,12 +15,18 @@
  * that is still possible without weakening the rule: a loopback client can
  * bind its source address (SMOKE_LOCAL_ADDRESS, default 127.0.0.2), so the API
  * sees a genuinely different network origin for the referred user.
+ *
+ * Operator calls need a console session (key + authenticator code): see
+ * scripts/operator-session.mjs for ADMIN_SESSION / ADMIN_TOTP_SECRET /
+ * ADMIN_TOTP_FILE. On a fresh dev database, ADMIN_TOTP_FILE alone lets the
+ * run enrol the key and keep its secret for the next run.
  */
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { openOperatorSession } from "./operator-session.mjs";
 
 // Match the API's local setup: `apps/api/.env` carries ADMIN_API_KEY, so a
 // plain `pnpm smoke` exercises the reviewer surface instead of silently
@@ -36,7 +42,10 @@ if (existsSync(apiEnvFile) && typeof process.loadEnvFile === "function") {
 }
 
 const API = (process.env.API_BASE ?? "http://127.0.0.1:3001").replace(/\/+$/, "");
-const ADMIN_KEY = process.env.ADMIN_API_KEY;
+// ADMIN_API_KEY may list several operators' keys; any admin one will do.
+const ADMIN_KEY = process.env.ADMIN_API_KEY?.split(",")[0]?.trim() || undefined;
+/** `{ "x-admin-session": token }` once main() has signed in; null without an operator. */
+let OPERATOR = null;
 const LOCAL_ADDRESS = process.env.SMOKE_LOCAL_ADDRESS ?? "127.0.0.2";
 // Unrelated registrations use their own loopback sources so a run consumes the
 // /auth/register budget (8 per 10 min per IP) on as few addresses as possible.
@@ -267,7 +276,7 @@ async function campaignChecks(advertiserToken, cpiMicro) {
   // Every campaign is a draft until an admin approves it. The smoke run needs
   // the operator key to exercise the money path; without it, report the skip
   // explicitly instead of pretending the classifier approved anything.
-  if (!ADMIN_KEY) {
+  if (!OPERATOR) {
     check(
       "campaign approved by the reviewer queue",
       false,
@@ -279,7 +288,7 @@ async function campaignChecks(advertiserToken, cpiMicro) {
     `/admin/campaigns/${campaign.id}/review`,
     null,
     { decision: "approve", notes: "smoke test" },
-    { headers: { "x-admin-key": ADMIN_KEY } },
+    { headers: OPERATOR },
   );
   check(
     "campaign approved by the reviewer queue",
@@ -287,6 +296,153 @@ async function campaignChecks(advertiserToken, cpiMicro) {
     `status ${approved.status}`,
   );
   return approved.json;
+}
+
+/* ------------------------------- funding ------------------------------- */
+// Advertisers are prepaid: a fresh account has a zero balance and is not
+// served until an operator credits a top-up that has actually arrived.
+async function fundChecks(advertiserToken, campaignId) {
+  const empty = await call("/advertiser/funds", advertiserToken);
+  check(
+    "new advertiser starts with a zero prepaid balance",
+    empty.status === 200 && empty.json.balanceMicro === "0",
+    `status ${empty.status}, balance ${empty.json?.balanceMicro}`,
+  );
+
+  // Pay after approval: an approved but unfunded campaign is told to pay,
+  // through the in-app inbox rather than email.
+  if (campaignId && OPERATOR) {
+    const inbox = await call("/advertiser/notifications", advertiserToken);
+    const kinds = inbox.json?.notifications?.map?.((n) => n.kind) ?? [];
+    check(
+      "unfunded approval lands in the inbox as approved, not live",
+      inbox.status === 200 && kinds.includes("campaign_approved") && !kinds.includes("campaign_live"),
+      `status ${inbox.status}, kinds ${kinds.join(",")}`,
+    );
+  }
+
+  const foreign = await call("/advertiser/funds", advertiserToken, {
+    amountMicro: 20_000_000,
+    method: "bank_transfer",
+    campaignId: randomUUID(),
+  });
+  check(
+    "a top-up cannot name another advertiser's campaign",
+    foreign.status === 404,
+    `status ${foreign.status}`,
+  );
+
+  const tooSmall = await call("/advertiser/funds", advertiserToken, {
+    amountMicro: 1_000_000,
+    method: "bank_transfer",
+  });
+  check("top-up below the minimum is refused", tooSmall.status === 400, `status ${tooSmall.status}`);
+
+  const accountLike = await call("/advertiser/funds", advertiserToken, {
+    amountMicro: 20_000_000,
+    method: "bank_transfer",
+    payerReference: "1234 5678 9012 3456",
+  });
+  check(
+    "a full account number is refused as a payer reference",
+    accountLike.status === 400,
+    `status ${accountLike.status}`,
+  );
+
+  const cancelMe = await call("/advertiser/funds", advertiserToken, {
+    amountMicro: 20_000_000,
+    method: "wire",
+  });
+  const cancelled = cancelMe.json?.id
+    ? await call(`/advertiser/funds/${cancelMe.json.id}/cancel`, advertiserToken, {})
+    : { status: 0 };
+  check(
+    "advertiser can cancel a pending top-up",
+    cancelMe.status === 201 && cancelled.status === 200 && cancelled.json.status === "cancelled",
+    `create ${cancelMe.status}, cancel ${cancelled.status}`,
+  );
+
+  const requested = await call("/advertiser/funds", advertiserToken, {
+    amountMicro: 100_000_000,
+    method: "bank_transfer",
+    payerReference: "SMOKE LTD",
+    ...(campaignId ? { campaignId } : {}),
+  });
+  const fund = requested.json;
+  check(
+    "advertiser requests a top-up and gets a payment reference",
+    requested.status === 201 && /^MT-[0-9A-Z]{8}$/.test(fund?.reference ?? "") && fund.status === "pending",
+    `status ${requested.status}, reference ${fund?.reference}`,
+  );
+  if (!fund?.id) return false;
+
+  if (!OPERATOR) {
+    check("operator credits the top-up", false, "set ADMIN_API_KEY to credit funds in the smoke run");
+    return false;
+  }
+  const headers = OPERATOR;
+  const queue = await call("/admin/queue", null, undefined, { headers });
+  check(
+    "pending top-up appears in the operator queue",
+    queue.status === 200 && queue.json.funds?.some?.((f) => f.id === fund.id),
+    `funds ${queue.json?.funds?.length ?? "?"}`,
+  );
+
+  const noReceipt = await call(`/admin/funds/${fund.id}/review`, null, { decision: "approve" }, { headers });
+  check(
+    "approval without a receipt reference is refused",
+    noReceipt.status === 400 && noReceipt.json.error === "receipt_reference_required",
+    `status ${noReceipt.status}`,
+  );
+
+  const approved = await call(
+    `/admin/funds/${fund.id}/review`,
+    null,
+    { decision: "approve", receiptReference: `SMOKE-${Date.now()}`, notes: "smoke test" },
+    { headers },
+  );
+  check(
+    "operator credits the top-up to the ledger",
+    approved.status === 200 && approved.json.status === "approved" && approved.json.balanceMicro === "100000000",
+    `status ${approved.status}, balance ${approved.json?.balanceMicro}`,
+  );
+
+  const again = await call(
+    `/admin/funds/${fund.id}/review`,
+    null,
+    { decision: "approve", receiptReference: "SMOKE-DUP" },
+    { headers },
+  );
+  check("a resolved top-up cannot be credited twice", again.status === 409, `status ${again.status}`);
+
+  const funded = await call("/advertiser/funds", advertiserToken);
+  check(
+    "advertiser sees the credited balance",
+    funded.status === 200 && funded.json.balanceMicro === "100000000",
+    `balance ${funded.json?.balanceMicro}`,
+  );
+
+  const inbox = await call("/advertiser/notifications", advertiserToken);
+  const credited = inbox.json?.notifications?.find?.((n) => n.kind === "funds_credited");
+  check(
+    "credited top-up is announced in the advertiser inbox",
+    inbox.status === 200 && !!credited && credited.readAt === null && inbox.json.unread >= 1,
+    `status ${inbox.status}, unread ${inbox.json?.unread}`,
+  );
+  const readAll = await call("/advertiser/notifications/read", advertiserToken, { all: true });
+  check(
+    "advertiser marks the inbox read",
+    readAll.status === 200 && readAll.json.unread === 0,
+    `status ${readAll.status}, unread ${readAll.json?.unread}`,
+  );
+
+  const overview = await call("/admin/overview", null, undefined, { headers });
+  check(
+    "operator overview reports cash received",
+    overview.status === 200 && BigInt(overview.json.funds?.cashReceivedMicro ?? "0") >= 100_000_000n,
+    `status ${overview.status}`,
+  );
+  return true;
 }
 
 /* --------------------------- reviewer surface -------------------------- */
@@ -310,24 +466,28 @@ async function uploadProof(token, bytes) {
  * advertiser activation guard, and one decision per reviewable entity.
  */
 async function adminChecks(advertiserToken, referredToken) {
-  if (!ADMIN_KEY) {
+  if (!OPERATOR) {
     skip(
       "reviewer surface",
-      "ADMIN_API_KEY is unset; set it on the API (and in apps/api/.env for local runs)",
+      "no operator session; set ADMIN_API_KEY plus ADMIN_TOTP_FILE (or ADMIN_SESSION)",
     );
     return;
   }
-  const headers = { "x-admin-key": ADMIN_KEY };
+  const headers = OPERATOR;
 
   const anonymous = await call("/admin/queue");
   const wrong = await call("/admin/queue", null, undefined, {
-    headers: { "x-admin-key": "not-the-operator-key" },
+    headers: { "x-admin-session": "not-an-operator-session" },
   });
+  // The key alone opens nothing: only a session from key + code does.
+  const keyOnly = ADMIN_KEY
+    ? await call("/admin/queue", null, undefined, { headers: { "x-admin-key": ADMIN_KEY } })
+    : { status: 401 };
   const queue = await call("/admin/queue", null, undefined, { headers });
   check(
-    "reviewer queue rejects missing and wrong operator keys",
-    anonymous.status === 401 && wrong.status === 401,
-    `missing ${anonymous.status}, wrong ${wrong.status}`,
+    "reviewer queue rejects a missing or wrong session, and the bare key",
+    anonymous.status === 401 && wrong.status === 401 && keyOnly.status === 401,
+    `missing ${anonymous.status}, wrong ${wrong.status}, key only ${keyOnly.status}`,
   );
   check(
     "reviewer queue returns every review bucket",
@@ -397,6 +557,8 @@ async function adminChecks(advertiserToken, referredToken) {
     );
   }
 
+  await milestoneChecks(headers, referredToken);
+
   if (!referredToken) {
     skip("reviewer task + payout decisions", "no referred user session");
     return;
@@ -444,12 +606,12 @@ async function adminChecks(advertiserToken, referredToken) {
     }
   }
 
-  // The referred user earned 55% of a high bid, clearing the $5.00 threshold.
-  // A brand-new account cannot reach TRUST.AUTO_APPROVE, so the request lands
-  // in auditing/frozen for an operator decision. Both paths move the full
-  // $5.00 out of available+pending (an auditing request debits at request
-  // time and also unlocks the pending welcome bonus; a frozen request debits
-  // at approval), so measure the combined balance, not available alone.
+  // The referred user earned 55% of a high bid, clearing the $5.00 threshold
+  // (and vesting their starter bonuses at settlement). A brand-new account
+  // cannot reach TRUST.AUTO_APPROVE, so the request lands in auditing/frozen
+  // for an operator decision. Both paths move the full $5.00 out of the
+  // account (an auditing request debits at request time; a frozen request
+  // debits at approval), so measure available+pending across the decision.
   const beforePayout = await call("/me/balance", referredToken);
   const requested = await call("/payouts/request", referredToken, {
     method: "paypal",
@@ -477,9 +639,8 @@ async function adminChecks(advertiserToken, referredToken) {
   );
   const afterPayout = await call("/me/balance", referredToken);
   // Frozen requests debit on approval; auditing requests debit at request
-  // time (and unlocked the welcome bonus then, which is why the delta is
-  // measured over available+pending). Either way the account's total drops
-  // by exactly 5.00 once the request is approved.
+  // time. Either way the account's total drops by exactly 5.00 once the
+  // request is approved.
   const payoutDelta =
     Number(beforePayout.json.availableMicro) +
     Number(beforePayout.json.pendingMicro) -
@@ -498,6 +659,77 @@ async function adminChecks(advertiserToken, referredToken) {
     { headers },
   );
   check("a resolved payout cannot be reviewed twice", again.status === 409, `status ${again.status}`);
+
+  const inbox = await call("/me/notifications", referredToken);
+  const kinds = inbox.json?.notifications?.map?.((n) => n.kind) ?? [];
+  check(
+    "member inbox records the payout decision",
+    inbox.status === 200 && kinds.includes("payout_approved"),
+    `status ${inbox.status}, kinds ${kinds.join(",")}`,
+  );
+  const crossed = await call("/advertiser/notifications", referredToken);
+  check(
+    "a member token cannot read an advertiser inbox",
+    crossed.status === 401 || crossed.status === 403,
+    `status ${crossed.status}`,
+  );
+}
+
+/* ------------------------------ milestones ----------------------------- */
+/**
+ * Merch milestones are priced in verified earnings and the admin routes
+ * refuse any live plan that leaves the platform under the minimum margin.
+ * The probe flips one milestone live and restores its previous state, so a
+ * re-run against the same database starts from the seeded plan.
+ */
+async function milestoneChecks(headers, referredToken) {
+  const listed = await call("/admin/milestones", null, undefined, { headers });
+  const rows = Array.isArray(listed.json) ? listed.json : [];
+  check(
+    "admin milestones carry their economics",
+    listed.status === 200 &&
+      rows.length > 0 &&
+      rows.every((r) => r.economics && typeof r.economics.viable === "boolean"),
+    `status ${listed.status}, rows ${rows.length}`,
+  );
+  const first = rows.find((r) => Number(r.requiredEarningsMicro) > 0);
+  if (!first) {
+    skip("milestone profitability guard", "no priced milestone; run pnpm db:seed");
+    return;
+  }
+
+  const wasStatus = first.status;
+  const live = await call(`/admin/milestones/${first.id}/status`, null, { status: "active" }, { headers });
+  check(
+    "a profitable milestone can go live",
+    live.status === 200 && live.json.status === "active",
+    `status ${live.status} ${live.json?.error ?? ""}`,
+  );
+  if (live.status === 200) {
+    // $0.10 of earnings cannot fund a $1.50 starter worst case, let alone merch.
+    const cheap = await call(
+      `/admin/milestones/${first.id}/pricing`,
+      null,
+      { requiredEarningsMicro: 100_000 },
+      { headers },
+    );
+    check(
+      "re-pricing a live milestone below cost is refused",
+      cheap.status === 409 && cheap.json.error === "milestone_unprofitable",
+      `status ${cheap.status}`,
+    );
+    if (referredToken && first.rewardType === "physical") {
+      const noAddress = await call(`/me/rewards/${first.id}/claim`, referredToken, {});
+      check(
+        "a physical reward claim requires a shipping address",
+        noAddress.status === 400 && noAddress.json.error === "shipping_required",
+        `status ${noAddress.status}`,
+      );
+    }
+    if (wasStatus !== "active") {
+      await call(`/admin/milestones/${first.id}/status`, null, { status: wasStatus }, { headers });
+    }
+  }
 }
 
 /* ------------------------------ referral ------------------------------- */
@@ -563,7 +795,29 @@ async function referralChecks(advertiserToken, campaignId, cpiMicro) {
     return null;
   }
 
-  /* Earn $1.00+ as the referred user so the bonus vests. */
+  // Starter bonuses are credited at signup but held as pending: the $0.50
+  // welcome bonus for everyone, plus $0.50 for a referred user. None of it is
+  // spendable before the user's own verified earnings reach $5.00.
+  const referredStart = await call("/me/balance", referred.json.accessToken);
+  check(
+    "referred user starts with $1.00 of pending starter bonuses",
+    Number(referredStart.json.pendingMicro) === 1_000_000 &&
+      Number(referredStart.json.availableMicro) === 0,
+    `pending ${referredStart.json.pendingMicro}, available ${referredStart.json.availableMicro}`,
+  );
+  const rewardsStart = await call("/me/rewards", referred.json.accessToken);
+  const firstMilestone = rewardsStart.json?.milestones?.[0];
+  check(
+    "reward milestones are priced in verified earnings",
+    rewardsStart.status === 200 &&
+      rewardsStart.json.earnedMicro === 0 &&
+      Number.isInteger(firstMilestone?.requiredEarningsMicro) &&
+      firstMilestone.requiredEarningsMicro > 0 &&
+      firstMilestone.remainingMicro === firstMilestone.requiredEarningsMicro,
+    `status ${rewardsStart.status}, first ${firstMilestone?.name} at ${firstMilestone?.requiredEarningsMicro}`,
+  );
+
+  /* Earn $5.00+ as the referred user so the starter bonuses vest. */
   const deviceId = `smoke-${randomUUID()}`;
   // Prefetch the schema maximum so the batch covers every eligible campaign
   // and the run's own campaign is deterministically among the ads, instead of
@@ -627,14 +881,36 @@ async function referralChecks(advertiserToken, campaignId, cpiMicro) {
   const vested = await call("/me/referrals", referrer.json.accessToken);
   const balance = await call("/me/balance", referrer.json.accessToken);
   check(
-    "referral bonus vests after $1.00 of verified earnings",
+    "referral bonus vests after $5.00 of verified earnings (first tier $0.50)",
     vested.json.paid === 1 && vested.json.earnedMicro === 500_000,
     `paid ${vested.json.paid}, earned ${vested.json.earnedMicro}`,
   );
+  // The referrer has not earned anything themselves, so their own welcome
+  // bonus stays pending while the referral bonus is spendable.
   check(
-    "referrer balance includes the $0.50 bonus",
-    Number(balance.json.availableMicro) >= 500_000,
-    `available ${balance.json.availableMicro}`,
+    "referrer gets the $0.50 tier bonus; their own welcome bonus stays pending",
+    Number(balance.json.availableMicro) === 500_000 &&
+      Number(balance.json.pendingMicro) === 500_000,
+    `available ${balance.json.availableMicro}, pending ${balance.json.pendingMicro}`,
+  );
+  const referredVested = await call("/me/balance", referred.json.accessToken);
+  check(
+    "referred user's starter bonuses vest with their own $5.00",
+    Number(referredVested.json.pendingMicro) === 0 &&
+      Number(referredVested.json.availableMicro) === expectedEarn + 1_000_000,
+    `pending ${referredVested.json.pendingMicro}, available ${referredVested.json.availableMicro}`,
+  );
+  const rewardsAfter = await call("/me/rewards", referred.json.accessToken);
+  const reached = rewardsAfter.json?.milestones?.find(
+    (m) => m.requiredEarningsMicro > 0 && m.requiredEarningsMicro <= expectedEarn,
+  );
+  check(
+    "verified earnings count toward the first reward milestone",
+    rewardsAfter.status === 200 &&
+      rewardsAfter.json.earnedMicro === expectedEarn &&
+      reached?.remainingMicro === 0 &&
+      reached?.progress === 1,
+    `earned ${rewardsAfter.json?.earnedMicro}, milestone ${reached?.name ?? "none"} remaining ${reached?.remainingMicro}`,
   );
 
   // The verified view above carried an intentional hover, so the campaign's
@@ -681,12 +957,25 @@ async function main() {
     );
   }
 
+  if (ADMIN_KEY || process.env.ADMIN_SESSION) {
+    try {
+      const { token } = await openOperatorSession(API, ADMIN_KEY);
+      OPERATOR = { "x-admin-session": token };
+      check("operator signs in with key + authenticator code", true);
+    } catch (error) {
+      check("operator signs in with key + authenticator code", false, error.message);
+    }
+  }
+
   const advertiserToken = await advertiserChecks();
   // A high bid is not a shortcut around the vesting rule: one verified view
-  // crosses the $1.00 referral threshold and the $5.00 payout threshold, so
-  // the reviewer payout leg can run against a freshly created account.
+  // earns $5.50, crossing the $5.00 starter-bonus vest and payout threshold,
+  // so the reviewer payout leg can run against a freshly created account.
   const cpiMicro = 10_000_000;
   const campaign = await campaignChecks(advertiserToken, cpiMicro);
+  // Serving is gated on prepaid balance, so fund before the referral leg
+  // tries to earn from this campaign.
+  await fundChecks(advertiserToken, campaign?.status === "active" ? campaign.id : null);
   let referredToken = null;
   if (campaign?.status === "active" && isLoopback) {
     referredToken = await referralChecks(advertiserToken, campaign.id, cpiMicro);

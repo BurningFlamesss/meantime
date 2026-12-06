@@ -1,16 +1,26 @@
 import type { PlatformId } from "@meantime/shared";
 
+// Bundled with the app (720px WebP, 20-90 KB each) so the rewards page never
+// waits on a third-party image host. Tee, hoodie and stickers are transparent
+// cutouts; the untouched originals live in apps/web/originals/rewards/.
 export const products = {
-  desk: "/assets/deskmatandkeychain.png",
-  tee: "https://static.prod-images.emergentagent.com/jobs/4e80ae4e-8dfc-4a76-bc6e-9d96d5520c47/images/e2892d96bbabb7a58f379579a90f8df74a655dd046dd2fdb6d509d9b67e9ce82.jpeg",
-  hoodie: "https://static.prod-images.emergentagent.com/jobs/4e80ae4e-8dfc-4a76-bc6e-9d96d5520c47/images/a52daec956a2396da5bde4867d00469462a253dbc02778a65d902f3f1dba708a.jpeg",
-  stickers: "https://static.prod-images.emergentagent.com/jobs/4e80ae4e-8dfc-4a76-bc6e-9d96d5520c47/images/02894c4cfacbb9e2964f6bdcc5046dd429470c503e323f15782b8a86cffb626f.jpeg",
+  desk: "/rewards/desk.webp",
+  tee: "/rewards/tee.webp",
+  hoodie: "/rewards/hoodie.webp",
+  stickers: "/rewards/stickers.webp",
 };
 
+/**
+ * The example ad shown before an advertiser's own creative exists. Tidewell is
+ * fictional (the .example domain is reserved), so previews never borrow a real
+ * brand.
+ */
 export const defaultCreative = {
-  headline: "Your next big idea deserves a better workflow.",
-  description: "Meet Linear. A little less friction. A lot more momentum.",
-  cta: "Meet Linear",
+  headline: "Plan your week in five calm minutes.",
+  description: "Tidewell turns scattered to-dos into one quiet daily list. Free for personal use.",
+  cta: "Try Tidewell",
+  url: "https://tidewell.example",
+  logo: null,
 };
 
 /** Display names used by the reference UI. */

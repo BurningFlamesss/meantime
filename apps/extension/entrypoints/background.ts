@@ -233,6 +233,8 @@ class MeanTimeBackground {
   private async prefetchIfNeeded(force = false): Promise<void> {
     const identity = await storageGet<Identity | null>(STORAGE_KEYS.IDENTITY, null);
     if (!identity) return;
+    // Insights only never shows an ad; leasing one would only expire unused.
+    if ((await getSettings()).contentMode === "insights") return;
 
     if (!force && (await this.prefetchCooldownActive())) return;
 

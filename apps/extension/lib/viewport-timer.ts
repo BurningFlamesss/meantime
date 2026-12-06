@@ -36,6 +36,7 @@ export class ViewportTimer {
     this.observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
+        this.tick(); // settle time accrued under the old state first
         this.inViewport = !!entry && entry.intersectionRatio >= VIEWABILITY_THRESHOLD;
         this.tick();
       },
@@ -76,15 +77,20 @@ export class ViewportTimer {
     return this.isHoverPaused;
   }
 
+  // Each handler settles the interval under the old state before switching,
+  // so the time since the last animation frame is neither lost nor credited.
   private onVisibility = () => {
+    this.tick();
     this.pageVisible = document.visibilityState === "visible";
     this.tick();
   };
   private onFocus = () => {
+    this.tick();
     this.windowFocused = true;
     this.tick();
   };
   private onBlur = () => {
+    this.tick();
     this.windowFocused = false;
     this.tick();
   };

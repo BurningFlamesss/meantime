@@ -1,7 +1,9 @@
 import http from "node:http";
+import { openOperatorSession } from "./operator-session.mjs";
 
 const API = process.env.API_ORIGIN ?? "http://127.0.0.1:3001";
-const ADMIN_KEY = process.env.ADMIN_API_KEY ?? "dev-only-admin-key-change-me";
+const ADMIN_KEY =
+  process.env.ADMIN_API_KEY?.split(",")[0]?.trim() || "dev-only-admin-key-change-me";
 
 let ipIndex = 10;
 function nextIp() {
@@ -48,6 +50,11 @@ function req(path, method = "GET", body = null, token = null, headers = {}, loca
 async function run() {
   console.log("=== Testing Moderation Overturn, Lease Reservation & Staleness Verification ===");
 
+  // Admin routes take a console session (key + authenticator code); see
+  // scripts/operator-session.mjs for ADMIN_TOTP_FILE / ADMIN_TOTP_SECRET.
+  const { token: operatorToken } = await openOperatorSession(API.replace(/\/+$/, ""), ADMIN_KEY);
+  const OPERATOR = { "x-admin-session": operatorToken };
+
   // 1. Register User 1
   const user1Res = await req("/auth/register", "POST", {
     email: `user-1-${Date.now()}@example.com`,
@@ -91,8 +98,16 @@ async function run() {
 
   // If in draft (needs_review), have admin approve it
   if (initialStatus !== "active") {
-    await req(`/admin/campaigns/${campaignId}/review`, "POST", { decision: "approve", notes: "Initial approval" }, null, { "x-admin-key": ADMIN_KEY });
+    const approved = await req(`/admin/campaigns/${campaignId}/review`, "POST", { decision: "approve", notes: "Initial approval" }, null, OPERATOR);
+    if (approved.status !== 200) throw new Error(`Campaign approval failed: ${approved.status} ${approved.text}`);
   }
+
+  // Advertisers are prepaid: prefetch skips a campaign whose balance cannot
+  // cover one view, so credit a bank top-up the way an operator would.
+  const topUp = await req("/advertiser/funds", "POST", { amountMicro: 60_000_000, method: "bank_transfer", payerReference: "VERIFY LTD" }, advToken);
+  if (topUp.status !== 201) throw new Error(`Top-up request failed: ${topUp.status} ${topUp.text}`);
+  const credited = await req(`/admin/funds/${topUp.json.id}/review`, "POST", { decision: "approve", receiptReference: `VERIFY-${Date.now()}` }, null, OPERATOR);
+  if (credited.status !== 200) throw new Error(`Top-up credit failed: ${credited.status} ${credited.text}`);
 
   // 4. Prefetch ads for User 1: lease should be issued
   const preRes = await req("/ads/prefetch", "POST", { deviceId: "device-1", count: 25, platforms: ["openai"] }, user1Token);
@@ -115,7 +130,7 @@ async function run() {
     "POST",
     { decision: "reject", notes: "Overturned by safety review" },
     null,
-    { "x-admin-key": ADMIN_KEY },
+    OPERATOR,
   );
   if (rejectRes.status !== 200) throw new Error(`Admin reject failed: ${rejectRes.status} ${rejectRes.text}`);
   if (rejectRes.json.status !== "rejected" || rejectRes.json.moderationDecision !== "auto_rejected") {
@@ -136,7 +151,7 @@ async function run() {
     "POST",
     { decision: "approve", notes: "Re-approved upon advertiser appeal" },
     null,
-    { "x-admin-key": ADMIN_KEY },
+    OPERATOR,
   );
   if (approveRes.status !== 200) throw new Error(`Admin approve failed: ${approveRes.status} ${approveRes.text}`);
   if (approveRes.json.status !== "active" || approveRes.json.moderationDecision !== "auto_approved") {
@@ -145,7 +160,7 @@ async function run() {
   console.log("PASS: Admin overturned rejected campaign to approved/active");
 
   // 9. Test GET /admin/campaigns query filters
-  const listRes = await req("/admin/campaigns?status=active", "GET", null, null, { "x-admin-key": ADMIN_KEY });
+  const listRes = await req("/admin/campaigns?status=active", "GET", null, null, OPERATOR);
   if (listRes.status !== 200) throw new Error(`Admin campaigns list failed: ${listRes.status}`);
   if (!listRes.json.campaigns.some((c) => c.id === campaignId)) {
     throw new Error("Expected campaign to be in admin active list");
@@ -174,7 +189,7 @@ async function run() {
   if (quotaCampRes.status !== 200) throw new Error(`Create quota campaign failed: ${quotaCampRes.status} ${quotaCampRes.text}`);
   const qId = quotaCampRes.json.campaign.id;
   if (quotaCampRes.json.campaign.status !== "active") {
-    await req(`/admin/campaigns/${qId}/review`, "POST", { decision: "approve", notes: "Approve quota test" }, null, { "x-admin-key": ADMIN_KEY });
+    await req(`/admin/campaigns/${qId}/review`, "POST", { decision: "approve", notes: "Approve quota test" }, null, OPERATOR);
   }
 
   // User A prefetches (leases 1/2)
@@ -203,7 +218,7 @@ async function run() {
 
   // 11. Test GET /admin/ledger/reconcile
   console.log("\n--- Testing Programmatic Ledger Reconciliation ---");
-  const reconcileRes = await req("/admin/ledger/reconcile", "GET", null, null, { "x-admin-key": ADMIN_KEY });
+  const reconcileRes = await req("/admin/ledger/reconcile", "GET", null, null, OPERATOR);
   if (reconcileRes.status !== 200) {
     throw new Error(`Ledger reconcile endpoint failed: ${reconcileRes.status} ${reconcileRes.text}`);
   }
@@ -214,7 +229,7 @@ async function run() {
 
   // 12. Test GET /admin/payouts
   console.log("\n--- Testing Payout Settlement & Administration ---");
-  const payoutsListRes = await req("/admin/payouts?status=all", "GET", null, null, { "x-admin-key": ADMIN_KEY });
+  const payoutsListRes = await req("/admin/payouts?status=all", "GET", null, null, OPERATOR);
   if (payoutsListRes.status !== 200) {
     throw new Error(`GET /admin/payouts failed: ${payoutsListRes.status} ${payoutsListRes.text}`);
   }

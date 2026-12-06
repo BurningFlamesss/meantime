@@ -1,4 +1,6 @@
 import type { DisplayMode, PacingState, Placement, ThemePreference } from "@meantime/shared";
+import { PLATFORM_IDS, type PlatformId } from "@meantime/shared/constants";
+import type { ContentMode } from "@meantime/shared/pill";
 
 /** Keys used in chrome.storage.local. */
 export const STORAGE_KEYS = {
@@ -12,6 +14,8 @@ export const STORAGE_KEYS = {
   /** Mounted ads in the current hour; this is the ad-only pacing counter. */
   AD_COUNTER: "ad_counter",
   FIRST_RUN_SEEN: "first_run_seen",
+  /** The popup's own colours ("light" | "dark"); unset follows the system. */
+  POPUP_COLOR_MODE: "popup_color_mode",
   /** Latest server pacing snapshot, timestamped for staleness checks. */
   PACING_STATE: "pacing_state",
   /** Server-side prefetch (429) cooldown so every prompt does not retry. */
@@ -28,6 +32,20 @@ export interface ExtensionSettings {
   /** Epoch ms until which all injection is paused; 0 = not paused. */
   snoozedUntil: number;
   enabled: boolean;
+  /**
+   * "ads" earns and falls back to an insight when no ad is available;
+   * "insights" never requests an ad. Insights are how a new install, or a
+   * region with no campaigns yet, still gets something useful in the wait.
+   */
+  contentMode: ContentMode;
+  /** Per-site switch. A site set to false never mounts anything. */
+  platforms: Record<PlatformId, boolean>;
+}
+
+function allPlatforms(on: boolean): Record<PlatformId, boolean> {
+  const out = {} as Record<PlatformId, boolean>;
+  for (const id of PLATFORM_IDS) out[id] = on;
+  return out;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -37,6 +55,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   maxAdDurationSec: 15,
   snoozedUntil: 0,
   enabled: true,
+  contentMode: "ads",
+  platforms: allPlatforms(true),
 };
 
 /**
@@ -50,8 +70,32 @@ export function normalizePlacement(value: unknown): Placement {
   return DEFAULT_SETTINGS.placement;
 }
 
-function normalizeSettings(settings: ExtensionSettings): ExtensionSettings {
-  return { ...settings, placement: normalizePlacement(settings.placement) };
+function normalizePlatforms(value: unknown): Record<PlatformId, boolean> {
+  const out = allPlatforms(true);
+  if (value && typeof value === "object") {
+    const record = value as Partial<Record<string, unknown>>;
+    for (const id of PLATFORM_IDS) {
+      if (record[id] === false) out[id] = false;
+    }
+  }
+  return out;
+}
+
+/** Fill fields added after a user's settings were first saved. */
+function normalizeSettings(settings: Partial<ExtensionSettings>): ExtensionSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    placement: normalizePlacement(settings.placement),
+    contentMode: settings.contentMode === "insights" ? "insights" : "ads",
+    platforms: normalizePlatforms(settings.platforms),
+  };
+}
+
+/** False only when the user switched this site off in the popup. */
+export function isSiteEnabled(settings: ExtensionSettings, platformId: string): boolean {
+  const id = PLATFORM_IDS.find((candidate) => candidate === platformId);
+  return id === undefined ? true : settings.platforms[id];
 }
 
 /** `snoozedUntil` value meaning "paused until the user turns ads back on". */
@@ -155,13 +199,13 @@ export async function storageSet(key: string, value: unknown): Promise<void> {
 let cachedSettings: ExtensionSettings = DEFAULT_SETTINGS;
 
 if (typeof chrome !== "undefined" && chrome.storage?.local) {
-  void storageGet(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS).then((s) => {
+  void storageGet<Partial<ExtensionSettings>>(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS).then((s) => {
     cachedSettings = normalizeSettings(s);
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     const change = changes[STORAGE_KEYS.SETTINGS];
     if (area === "local" && change?.newValue) {
-      cachedSettings = normalizeSettings(change.newValue as ExtensionSettings);
+      cachedSettings = normalizeSettings(change.newValue as Partial<ExtensionSettings>);
     }
   });
 }
@@ -171,9 +215,9 @@ export function getCachedSettings(): ExtensionSettings {
 }
 
 export async function getSettings(): Promise<ExtensionSettings> {
-  const stored = await storageGet(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+  const stored = await storageGet<Partial<ExtensionSettings>>(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
   const current = normalizeSettings(stored);
-  if (current.placement !== stored.placement) {
+  if (JSON.stringify(current) !== JSON.stringify(stored)) {
     await storageSet(STORAGE_KEYS.SETTINGS, current);
   }
   cachedSettings = current;

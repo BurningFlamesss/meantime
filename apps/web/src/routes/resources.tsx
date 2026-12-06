@@ -2,13 +2,14 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 
 export const Route = createFileRoute("/resources")({
+  head: () => ({ meta: [{ title: "Resources | MeanTime" }] }),
   component: ResourcesPage,
 });
 
 const SECTIONS = [
   {
     title: "What the inventory is",
-    body: "A single line of text in the wait between a prompt and the AI's answer. There is one ad per tab, no images or video, and the placement is always labelled. Users can dismiss or pause it at any time.",
+    body: "A short text ad in the wait between a prompt and the AI's answer. There is one ad per tab, no imagery beyond an optional brand logo, no video, and the placement is always labelled. Users can dismiss or pause it at any time.",
   },
   {
     title: "What you pay for",
@@ -20,7 +21,7 @@ const SECTIONS = [
   },
   {
     title: "Creative rules",
-    body: "Headline, body, and CTA are text-only and length-limited. Moderation runs policy checks first, then Laya; a classifier failure fails closed into human review. Rejected copy never serves.",
+    body: "Headline, body, and CTA are plain text and length-limited; an optional logo is a small static PNG, JPEG or WebP (never SVG) that an admin checks by eye. Moderation runs policy checks first, then Laya; a classifier failure fails closed into human review. Rejected copy never serves.",
   },
   {
     title: "Educational contributions",

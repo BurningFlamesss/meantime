@@ -1,4 +1,5 @@
-import { AD_COPY_LIMITS, PLATFORM_IDS, type PlatformId } from "./constants.js";
+import type { FilteredViewBreakdown } from "./view-outcome.js";
+import { AD_COPY_LIMITS, PAYOUT_METHODS, PLATFORM_IDS, type PlatformId } from "./constants.js";
 
 export type DisplayMode = "wait_time_only" | "persist_until_5s";
 /**
@@ -9,7 +10,7 @@ export type DisplayMode = "wait_time_only" | "persist_until_5s";
  */
 export type Placement = "thinking_indicator" | "above_composer";
 export type ThemePreference = "auto" | "light" | "dark";
-export type PayoutMethod = "paypal" | "stripe_connect" | "wise" | "usdc" | "usdt";
+export type PayoutMethod = (typeof PAYOUT_METHODS)[number];
 export type TaskPlatform = "x" | "linkedin" | "reddit" | "chrome_web_store" | "other";
 export type TaskStatus = "pending" | "approved" | "rejected";
 export type PayoutStatus = "requested" | "auditing" | "approved" | "paid" | "rejected" | "frozen";
@@ -52,6 +53,11 @@ export interface PrefetchedAd {
   bodyText: string;
   ctaText: string;
   targetUrl: string;
+  /**
+   * Campaign logo as a validated PNG/JPEG/WebP data URL, or null. Inline so
+   * the host page's CSP cannot block it; the widget falls back to a monogram.
+   */
+  logoDataUrl?: string | null;
   /** Campaign platform targets; empty = all platforms. The extension filters locally. */
   targetPlatforms: string[];
   frequencyCap: FrequencyCapMeta;
@@ -175,12 +181,21 @@ export interface TransparencyLogEntry {
   campaignHeadline: string;
 }
 
+/** Lifetime totals behind `/me/impressions/summary`, over every impression, not the last 100. */
+export interface ImpressionSummary {
+  verifiedViews: number;
+  /** Sum of the required view time of each verified view, in seconds. */
+  verifiedSeconds: number;
+}
+
 export interface CampaignInput {
   name: string;
   headline: string;
   bodyText: string;
   ctaText: string;
   targetUrl: string;
+  /** Optional logo data URL (see AD_LOGO); null clears it. */
+  logoDataUrl?: string | null;
   dailyBudgetMicro: number;
   cpiMicro: number;
   durationSec?: number;
@@ -262,6 +277,8 @@ export interface CampaignStats {
   ctr: number;
   spendMicro: number;
   avgVisibleMs: number;
+  /** Views that were recorded but not charged, by public outcome. */
+  filtered: FilteredViewBreakdown;
 }
 
 export interface TaskSubmission {
@@ -334,17 +351,45 @@ export interface UserInterest {
   dismissedAt: string | null;
 }
 
+/**
+ * Milestones unlock on lifetime verified ad earnings (the user's 55% share),
+ * not view counts: per-view pay follows each campaign's bid, so only
+ * earnings track what the platform can afford to give away.
+ */
 export interface RewardMilestoneView {
   id: string;
   name: string;
-  requiredVerifiedViews: number;
+  requiredEarningsMicro: number;
   rewardType: "digital" | "physical";
   rewardDescription: string;
   status: "active" | "paused" | "retired";
-  verifiedViews: number;
-  remaining: number;
+  /** Lifetime verified ad earnings, micro-dollars. Excludes bonuses and task rewards. */
+  earnedMicro: number;
+  remainingMicro: number;
   progress: number;
+  verifiedViews: number;
   claimStatus: string | null;
+}
+
+/**
+ * A reward milestone as anyone may see it, signed in or not. Carries no user
+ * data; retired milestones are never listed.
+ */
+export interface PublicRewardMilestone {
+  id: string;
+  name: string;
+  requiredEarningsMicro: number;
+  rewardType: "digital" | "physical";
+  rewardDescription: string;
+  status: "active" | "paused";
+}
+
+export interface PublicRewardsResponse {
+  milestones: PublicRewardMilestone[];
+}
+
+export interface PublicInsightsResponse {
+  insights: ExperienceInsight[];
 }
 
 export interface CampaignHourlyPoint {
@@ -452,6 +497,11 @@ export interface ExperienceEvent {
   id: string;
   title: string;
   kind: "ad" | "insight";
+  /**
+   * For an ad, its public `ViewOutcome` (`credited`, `too_short`, ...); see
+   * `view-outcome.ts`. Internal fraud rule names never appear here. For an
+   * insight, `insight`.
+   */
   status: string;
   watchedSeconds: number;
   requiredSeconds: number;
@@ -476,6 +526,8 @@ export interface ExperienceCampaign {
   name: string;
   status: string;
   variants: ExperienceCampaignVariant[];
+  /** Campaign logo data URL shared by every variant, or null. */
+  logo: string | null;
   topics: string[];
   /** Bid per verified view, micro-dollars. */
   bidMicro: number;
@@ -490,6 +542,11 @@ export interface ExperienceCampaign {
 export interface ExperienceProfile {
   email: string;
   displayName: string | null;
+  emailVerified: boolean;
+  /** Profile picture data URL, or null for the initials monogram. */
+  avatar: string | null;
+  /** Account creation time, epoch ms. */
+  memberSince: number;
   availableMicro: number;
   pendingMicro: number;
   views: number;
@@ -500,8 +557,15 @@ export interface ExperienceProfile {
   referralEarnedMicro: number;
   referrals: ExperienceReferral[];
   extension: ExtensionPreferences;
-  /** Milestone claims keyed by milestone id. `step` is 1 claimed, 2 approved, 3 fulfilled. */
-  claims: Record<string, { status: string; step: number }>;
+  /**
+   * Milestone claims keyed by milestone id. `step` is 1 claimed, 2 approved,
+   * 3 fulfilled. The shipping address itself is sealed and never returned;
+   * only its country and whether one is still held.
+   */
+  claims: Record<
+    string,
+    { status: string; step: number; shippingCountry: string | null; hasShippingAddress: boolean }
+  >;
   reads: string[];
   bookmarks: string[];
   upvotes: string[];
@@ -513,8 +577,29 @@ export interface ExperienceProfile {
   maxAdDurationSec: number;
 }
 
+/** One UTC day of the viewer's own verified views. */
+export interface ExperienceActivityDay {
+  /** `YYYY-MM-DD`, UTC. */
+  day: string;
+  views: number;
+  earnedMicro: number;
+}
+
+/**
+ * Aggregated from the viewer's impressions, so charts show real history
+ * rather than the capped recent-event list.
+ */
+export interface ExperienceActivity {
+  /** The last 30 UTC days, oldest first, gaps filled with zeros. */
+  daily: ExperienceActivityDay[];
+  /** Verified views by UTC weekday (Monday first) × hour: 168 cells. */
+  hourly7: number[];
+  hourly30: number[];
+}
+
 export interface ExperienceState {
   profile: ExperienceProfile;
+  activity: ExperienceActivity;
   insights: ExperienceInsight[];
   submissions: ExperienceSubmission[];
   /** Viewer's own campaigns are empty; advertiser pages load their own list. */

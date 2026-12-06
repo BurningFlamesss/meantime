@@ -1,6 +1,6 @@
 // Port of reference components/ui/sonner.jsx. The reference read the theme
-// from next-themes; this app is dark-only (DESIGN-SYSTEM.md), so the Sonner
-// toaster is pinned to the dark theme directly.
+// from next-themes; here the root passes the site's colour mode as `theme`
+// (ThemedToaster in __root.tsx). Dark is only the fallback.
 import * as React from "react";
 import { Toaster as Sonner, toast } from "sonner";
 

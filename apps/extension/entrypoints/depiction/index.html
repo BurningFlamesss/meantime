@@ -13,6 +13,9 @@
       network calls beyond the same API the popup uses.
     -->
     <style>
+      [hidden] {
+        display: none !important;
+      }
       :root {
         color-scheme: dark;
         --bg: #141418;
@@ -55,11 +58,20 @@
         cursor: pointer;
       }
       button:focus-visible,
-      select:focus-visible,
       input:focus-visible,
       a:focus-visible {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
+      }
+      /* Only keyboard focus earns a ring; a select takes a border and soft
+         ring instead, since a click into it also counts as focus-visible. */
+      :focus:not(:focus-visible) {
+        outline: none;
+      }
+      select:focus-visible {
+        outline: none;
+        border-color: var(--accent-soft);
+        box-shadow: 0 0 0 3px #10b9810f;
       }
 
       /* Page shell */
@@ -311,9 +323,9 @@
         <div>
           <h1>Extension</h1>
           <p>
-            Exactly what ships in the MV3 extension: a labelled text ad during
-            AI thinking time, an insight card after it, and the popup controls.
-            Your prompts are never read.
+            Exactly what ships in the MV3 extension: one labelled text pill
+            while the AI thinks, and the popup controls that shape it. Your
+            prompts are never read.
           </p>
         </div>
         <span class="eyebrow">EXTENSION DEPICTION · v0.1.0</span>
@@ -324,7 +336,7 @@
         <div class="workspace" data-testid="depiction-workspace">
           <div class="workspace-head">
             <span id="site-label">ChatGPT</span>
-            <span class="mono" id="mode-label">ads_in_insights</span>
+            <span class="mono" id="mode-label">—</span>
           </div>
           <div class="workspace-body">
             <div class="turn user">
@@ -370,24 +382,31 @@
           </div>
 
           <div class="popup-controls">
+            <!-- Labels are filled from @meantime/shared/pill, as in the popup. -->
             <div class="control-group">
-              <span>CONTENT MODE</span>
+              <span>WHILE YOU WAIT</span>
               <div class="tiles">
                 <label>
-                  <input type="radio" name="contentMode" value="ads_in_insights" checked />
-                  Ads + insights
+                  <input type="radio" name="contentMode" value="ads" />
+                  <span data-content-label="ads">Ads and insights</span>
                 </label>
                 <label>
-                  <input type="radio" name="contentMode" value="ads_only" />
-                  Ads only
+                  <input type="radio" name="contentMode" value="insights" />
+                  <span data-content-label="insights">Insights only</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="control-group" data-ads-only>
+              <span>KEEP THE AD</span>
+              <div class="tiles">
+                <label>
+                  <input type="radio" name="displayMode" value="persist_until_5s" />
+                  <span data-mode-label="persist_until_5s">Until the ad finishes</span>
                 </label>
                 <label>
-                  <input type="radio" name="contentMode" value="insights_only" />
-                  Insights only
-                </label>
-                <label>
-                  <input type="radio" name="contentMode" value="off" />
-                  Off
+                  <input type="radio" name="displayMode" value="wait_time_only" />
+                  <span data-mode-label="wait_time_only">Only while thinking</span>
                 </label>
               </div>
             </div>
@@ -396,7 +415,7 @@
               <span>PLACEMENT</span>
               <div class="tiles">
                 <label>
-                  <input type="radio" name="placement" value="thinking_indicator" checked />
+                  <input type="radio" name="placement" value="thinking_indicator" />
                   Thinking bubble
                 </label>
                 <label>
@@ -417,9 +436,9 @@
           </div>
 
           <div class="footnote">
-            The ad slot shows neutral copy until a real campaign is served. The
-            insight card uses the same closed Shadow DOM renderer as the content
-            script. Nothing here reads prompt text.
+            The pill shows neutral copy until a real campaign is served. It is
+            drawn by the same closed Shadow DOM renderer as the content script.
+            Nothing here reads prompt text.
           </div>
         </div>
       </div>

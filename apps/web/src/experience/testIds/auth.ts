@@ -17,6 +17,9 @@ export const LOGIN = {
   submitButton: "login-submit-button",
   forgotPasswordLink: "login-forgot-password-link",
   registerLink: "login-register-link",
+  mfaStep: "login-mfa-step",
+  mfaCodeInput: "login-mfa-code-input",
+  mfaSubmitButton: "login-mfa-submit-button",
 } as const;
 
 export const REGISTER = {

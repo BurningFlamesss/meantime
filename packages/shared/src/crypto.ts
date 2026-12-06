@@ -51,6 +51,8 @@ function canonicalPayload(p: LeaseTokenPayload): string {
     iat: p.iat,
     exp: p.exp,
     ...(p.dur !== undefined ? { dur: p.dur } : {}),
+    // Signed so a client cannot re-attribute a view to another creative.
+    ...(p.vid !== undefined ? { vid: p.vid } : {}),
   });
 }
 

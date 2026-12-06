@@ -1,10 +1,94 @@
 import { useEffect, useRef } from "react";
+import { COLOR_MODE_CHANGED_EVENT } from "../../lib/theme";
 
 const SAMPLE_INTERVALS = 240;
 const SAMPLE_COUNT = SAMPLE_INTERVALS + 1;
-const STRAND_COUNT = 42;
+// Odd, so the middle strand sits exactly on the spine (layer 0.5) and never
+// twists; the rest of the ribbon turns around it.
+const STRAND_COUNT = 33;
+const SPINE = (STRAND_COUNT - 1) / 2;
 const TAU = Math.PI * 2;
+const HARMONICS = 5;
+// The intro fade is the one orchestrated moment; everything after it drifts.
+const INTRO_MS = 1400;
+// One light pulse crosses the spine per period: slow at rest, quicker while a
+// demo prompt is running, so the wave visibly "charges" with the demo.
+const PULSE_IDLE_MS = 6200;
+const PULSE_RUNNING_MS = 2600;
 
+type StrandKind = "spine" | "core" | "soft";
+
+type Stops = ReadonlyArray<readonly [number, string]>;
+
+/**
+ * Dark mode adds light ("lighter") so crossing fibres glow; on a light page
+ * that sums to white and the ribbon vanishes, so light mode paints deeper
+ * greens over the page instead.
+ */
+const PALETTES = {
+  dark: {
+    composite: "lighter",
+    spine: [
+      [0, "rgba(16, 185, 129, 0)"],
+      [0.16, "rgba(52, 211, 153, 0.55)"],
+      [0.5, "rgba(209, 250, 229, 0.95)"],
+      [0.84, "rgba(94, 234, 212, 0.6)"],
+      [1, "rgba(16, 185, 129, 0)"],
+    ],
+    fibre: [
+      [0, "rgba(12, 137, 114, 0)"],
+      [0.1, "rgba(16, 185, 129, 0.32)"],
+      [0.3, "rgba(52, 211, 153, 0.8)"],
+      [0.52, "rgba(167, 243, 208, 0.92)"],
+      [0.74, "rgba(45, 212, 191, 0.82)"],
+      [0.9, "rgba(16, 185, 129, 0.36)"],
+      [1, "rgba(16, 185, 129, 0)"],
+    ],
+    halo: "#10b981",
+    haloShadow: "#34d399",
+    glow: "#a7f3d0",
+    pulseEdge: "167, 243, 208",
+    pulseHead: "240, 253, 250",
+  },
+  light: {
+    composite: "source-over",
+    spine: [
+      [0, "rgba(5, 150, 105, 0)"],
+      [0.16, "rgba(5, 150, 105, 0.55)"],
+      [0.5, "rgba(4, 120, 87, 0.95)"],
+      [0.84, "rgba(13, 148, 136, 0.6)"],
+      [1, "rgba(5, 150, 105, 0)"],
+    ],
+    fibre: [
+      [0, "rgba(6, 95, 70, 0)"],
+      [0.1, "rgba(5, 150, 105, 0.28)"],
+      [0.3, "rgba(5, 150, 105, 0.6)"],
+      [0.52, "rgba(4, 120, 87, 0.7)"],
+      [0.74, "rgba(15, 118, 110, 0.62)"],
+      [0.9, "rgba(5, 150, 105, 0.3)"],
+      [1, "rgba(5, 150, 105, 0)"],
+    ],
+    halo: "#6ee7b7",
+    haloShadow: "#a7f3d0",
+    glow: "#6ee7b7",
+    pulseEdge: "16, 185, 129",
+    pulseHead: "6, 95, 70",
+  },
+} satisfies Record<string, { composite: GlobalCompositeOperation; spine: Stops; fibre: Stops } & Record<string, unknown>>;
+
+function paletteMode(): keyof typeof PALETTES {
+  return document.documentElement.getAttribute("data-color-mode") === "light" ? "light" : "dark";
+}
+
+/**
+ * The hero's ribbon of light. Decorative only (aria-hidden): the headline and
+ * the live demo carry the meaning, this only sets the mood.
+ *
+ * Performance guardrails: DPR capped at 1.5, ~30 fps, paused off-screen and in
+ * hidden tabs, shadow blur limited to a handful of strokes, and harmonics
+ * computed once per frame and shared by every strand. Reduced motion draws a
+ * single still frame.
+ */
 export function ThunderField({ running = false }: { running?: boolean }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const energy = useRef(running);
@@ -22,203 +106,258 @@ export function ThunderField({ running = false }: { running?: boolean }) {
     let h = 0;
     let raf = 0;
     let last = 0;
+    let start = 0;
     let visible = true;
+    // Eased toward the target each frame so starting or stopping the demo
+    // swells the wave instead of snapping it.
+    let level = energy.current ? 1 : 0;
+    let pulseClock = 0;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    // Geometry that only depends on the canvas size. Keeping it out of the
-    // per-frame loop avoids rebuilding 42 identical baselines every frame.
+    // Geometry that only depends on the canvas size.
     const xs = new Float64Array(SAMPLE_COUNT);
     const baselines = new Float64Array(SAMPLE_COUNT);
+    const envelope = new Float64Array(SAMPLE_COUNT);
     const ys = new Float64Array(SAMPLE_COUNT);
+    const spineYs = new Float64Array(SAMPLE_COUNT);
+    const twist = new Float64Array(SAMPLE_COUNT);
 
-    // Six travelling harmonics, sampled once per frame and shared by every
-    // strand. Per-strand phase shifts are applied with the angle-addition
-    // identity, so the visual curve is the same without ~60k sin/cos calls.
-    const baseSin = new Float64Array(6 * SAMPLE_COUNT);
-    const baseCos = new Float64Array(6 * SAMPLE_COUNT);
-    const off1 = SAMPLE_COUNT;
-    const off2 = 2 * SAMPLE_COUNT;
-    const off3 = 3 * SAMPLE_COUNT;
-    const off4 = 4 * SAMPLE_COUNT;
-    const off5 = 5 * SAMPLE_COUNT;
-
-    // phase_i = layer * TAU * multiplier_i; fixed for the component lifetime.
-    const phaseSin = new Float64Array(6 * STRAND_COUNT);
-    const phaseCos = new Float64Array(6 * STRAND_COUNT);
-    const phaseMultipliers = [0.28, -0.4, 0.8, 1.6, -2.2, 1];
+    // Travelling harmonics, sampled once per frame and shared by every strand.
+    // Per-strand phase shifts use the angle-addition identity, so each strand
+    // is a few multiply-adds per sample instead of fresh sin/cos calls.
+    const baseSin = new Float64Array(HARMONICS * SAMPLE_COUNT);
+    const baseCos = new Float64Array(HARMONICS * SAMPLE_COUNT);
+    // Small multipliers keep neighbouring strands coherent, so the field reads
+    // as one ribbon of fibres rather than independent noise.
+    const phaseMultipliers = [0.16, -0.28, 0.52, 1.1, -0.7];
+    const phaseSin = new Float64Array(HARMONICS * STRAND_COUNT);
+    const phaseCos = new Float64Array(HARMONICS * STRAND_COUNT);
+    const kinds: StrandKind[] = [];
+    const depth = new Float64Array(STRAND_COUNT);
     for (let strand = 0; strand < STRAND_COUNT; strand++) {
       const layer = strand / (STRAND_COUNT - 1);
       const phase = layer * TAU;
-      for (let i = 0; i < phaseMultipliers.length; i++) {
+      for (let i = 0; i < HARMONICS; i++) {
         const shifted = phase * (phaseMultipliers[i] ?? 0);
         phaseSin[i * STRAND_COUNT + strand] = Math.sin(shifted);
         phaseCos[i * STRAND_COUNT + strand] = Math.cos(shifted);
       }
+      const fromSpine = Math.abs(strand - SPINE);
+      kinds.push(fromSpine === 0 ? "spine" : fromSpine % 4 === 0 ? "core" : "soft");
+      // 1 at the spine, falling toward the outer fibres: they read as further
+      // away because they are thinner and dimmer.
+      depth[strand] = 1 - Math.pow(fromSpine / SPINE, 1.35);
     }
 
-    let gradients = new Map<string, CanvasGradient>();
+    let gradients = new Map<StrandKind, CanvasGradient>();
+    let mode = paletteMode();
+    let palette = PALETTES[mode];
 
     const resize = () => {
       const r = el.getBoundingClientRect();
       w = r.width;
       h = r.height;
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      el.width = w * dpr;
-      el.height = h * dpr;
+      el.width = Math.round(w * dpr);
+      el.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       gradients = new Map();
 
+      const eps = 0.08;
+      const norm = Math.sqrt(1 + eps) - Math.sqrt(eps);
       for (let j = 0; j < SAMPLE_COUNT; j++) {
         const u = j / SAMPLE_INTERVALS;
         xs[j] = u * w;
+        // A soft V: low under the demo, lifting toward both edges.
         const dist = (u - 0.5) * 2;
-        const eps = 0.08;
-        const norm = Math.sqrt(1 + eps) - Math.sqrt(eps);
         const smoothV = (Math.sqrt(dist * dist + eps) - Math.sqrt(eps)) / norm;
-        const yCenter = h * 0.76;
-        const yEdge = h * 0.2;
+        const yCenter = h * 0.74;
+        const yEdge = h * 0.24;
         baselines[j] = yCenter - (yCenter - yEdge) * smoothV;
+        // Fibres gather toward the edges, where the gradient fades them out.
+        envelope[j] = 0.3 + 0.7 * Math.pow(Math.sin(Math.PI * u), 0.7);
       }
     };
 
-    const gradientFor = (kind: "center" | "core" | "soft", boost: number) => {
-      const key = `${kind}:${boost}`;
-      const cached = gradients.get(key);
+    const gradientFor = (kind: StrandKind) => {
+      const cached = gradients.get(kind);
       if (cached) return cached;
-      const baseOpacity = kind === "center" ? 0.96 : kind === "core" ? 0.82 : 0.42;
-      const op = Math.min(1, baseOpacity * boost);
       const gradient = ctx.createLinearGradient(0, 0, w, 0);
-      gradient.addColorStop(0, "rgba(12, 137, 114, 0)");
-      gradient.addColorStop(0.08, `rgba(16, 185, 129, ${op * 0.4})`);
-      gradient.addColorStop(0.25, `rgba(52, 211, 153, ${op * 0.88})`);
-      gradient.addColorStop(0.5, `rgba(167, 243, 208, ${op})`);
-      gradient.addColorStop(0.72, `rgba(45, 212, 191, ${op * 0.92})`);
-      gradient.addColorStop(0.9, `rgba(52, 211, 153, ${op * 0.7})`);
-      gradient.addColorStop(1, "rgba(16, 185, 129, 0)");
-      gradients.set(key, gradient);
+      for (const [offset, color] of kind === "spine" ? palette.spine : palette.fibre) {
+        gradient.addColorStop(offset, color);
+      }
+      gradients.set(kind, gradient);
       return gradient;
+    };
+
+    const tracePath = (points: Float64Array) => {
+      ctx.beginPath();
+      ctx.moveTo(xs[0] ?? 0, points[0] ?? 0);
+      for (let j = 1; j < SAMPLE_COUNT; j++) ctx.lineTo(xs[j] ?? 0, points[j] ?? 0);
+    };
+
+    const drawPulse = (position: number, strength: number) => {
+      // A short bright segment riding the spine. Stops must stay inside [0, 1]
+      // and in order, so the window is clamped at both ends.
+      const head = Math.min(1, Math.max(0, position));
+      const tail = Math.min(head, Math.max(0, position - 0.16));
+      const lead = Math.min(1, Math.max(head, position + 0.025));
+      if (lead - tail < 0.002) return;
+      const pulse = ctx.createLinearGradient(0, 0, w, 0);
+      pulse.addColorStop(tail, `rgba(${palette.pulseEdge}, 0)`);
+      pulse.addColorStop(head, `rgba(${palette.pulseHead}, ${0.95 * strength})`);
+      pulse.addColorStop(lead, `rgba(${palette.pulseEdge}, 0)`);
+      tracePath(spineYs);
+      ctx.strokeStyle = pulse;
+      ctx.lineWidth = 10;
+      ctx.globalAlpha = 0.28;
+      ctx.shadowBlur = 0;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2.4;
+      ctx.shadowColor = palette.glow;
+      ctx.shadowBlur = 16;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
     };
 
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
-      if (!visible || document.hidden || now - last < 32) return;
+      if (!visible || document.hidden) {
+        // Resume without a jump when the tab or section comes back.
+        last = now;
+        return;
+      }
+      const dt = now - last;
+      if (dt < 32) return;
       last = now;
       if (!w || !h) return;
-      const t = reduced ? 1.4 : now * 0.00032;
-      ctx.clearRect(0, 0, w, h);
-      ctx.globalCompositeOperation = "lighter";
+      if (!start) start = now;
+
       const powered = energy.current;
-      const power = powered ? 1.82 : 1.42;
+      level += ((powered ? 1 : 0) - level) * (reduced ? 1 : 0.06);
+      const t = reduced ? 1.4 : now * 0.0003;
+      const intro = reduced ? 1 : Math.min(1, (now - start) / INTRO_MS);
+      const introEase = 1 - Math.pow(1 - intro, 3);
+      // A slow breath on top of the travelling waves, so the field never
+      // settles into an obvious loop.
+      const breath = 1 + 0.1 * Math.sin(t * 1.6) + 0.05 * Math.sin(t * 0.57 + 1.3);
+      const amplitude = (1.3 + 0.45 * level) * breath * (0.55 + 0.45 * introEase);
+
+      const nextMode = paletteMode();
+      if (nextMode !== mode) {
+        mode = nextMode;
+        palette = PALETTES[mode];
+        gradients = new Map();
+      }
+      ctx.clearRect(0, 0, w, h);
+      ctx.globalCompositeOperation = palette.composite;
 
       for (let j = 0; j < SAMPLE_COUNT; j++) {
         const u = j / SAMPLE_INTERVALS;
-        const a0 = u * Math.PI * 3.4 - t * 2.3;
-        const a1 = u * 8.6 + t * 1.7;
-        const a2 = u * 17.2 - t * 3;
-        const a3 = u * 68 - t * 4.8;
-        const a4 = u * 124 + t * 3.4;
-        const a5 = u * 4.8 - t * 1.2;
+        const a0 = u * Math.PI * 3 - t * 2;
+        const a1 = u * 7.4 + t * 1.3;
+        const a2 = u * 13 - t * 2.2;
+        const a3 = u * 26 - t * 3.1;
+        const a4 = u * 4.6 - t * 1.1;
         baseSin[j] = Math.sin(a0);
         baseCos[j] = Math.cos(a0);
-        baseSin[off1 + j] = Math.sin(a1);
-        baseCos[off1 + j] = Math.cos(a1);
-        baseSin[off2 + j] = Math.sin(a2);
-        baseCos[off2 + j] = Math.cos(a2);
-        baseSin[off3 + j] = Math.sin(a3);
-        baseCos[off3 + j] = Math.cos(a3);
-        baseSin[off4 + j] = Math.sin(a4);
-        baseCos[off4 + j] = Math.cos(a4);
-        baseSin[off5 + j] = Math.sin(a5);
-        baseCos[off5 + j] = Math.cos(a5);
+        baseSin[SAMPLE_COUNT + j] = Math.sin(a1);
+        baseCos[SAMPLE_COUNT + j] = Math.cos(a1);
+        baseSin[2 * SAMPLE_COUNT + j] = Math.sin(a2);
+        baseCos[2 * SAMPLE_COUNT + j] = Math.cos(a2);
+        baseSin[3 * SAMPLE_COUNT + j] = Math.sin(a3);
+        baseCos[3 * SAMPLE_COUNT + j] = Math.cos(a3);
+        baseSin[4 * SAMPLE_COUNT + j] = Math.sin(a4);
+        baseCos[4 * SAMPLE_COUNT + j] = Math.cos(a4);
+        // The ribbon's twist: where this passes zero the fibres cross over.
+        twist[j] = 0.22 + 0.78 * Math.cos(u * TAU * 1.1 - t * 0.85);
       }
 
+      const spread = h * (0.15 + 0.03 * level);
       for (let strand = 0; strand < STRAND_COUNT; strand++) {
         const layer = strand / (STRAND_COUNT - 1);
-        const isCoreStrand = strand % 4 === 0;
-        const isCenterCore =
-          strand === Math.floor(STRAND_COUNT / 2) ||
-          strand === Math.floor(STRAND_COUNT / 2) - 4;
-        const p0 = strand;
-        const p1 = STRAND_COUNT + strand;
-        const p2 = 2 * STRAND_COUNT + strand;
-        const p3 = 3 * STRAND_COUNT + strand;
-        const p4 = 4 * STRAND_COUNT + strand;
-        const p5 = 5 * STRAND_COUNT + strand;
-        const s0 = phaseSin[p0] ?? 0;
-        const c0 = phaseCos[p0] ?? 0;
-        const s1 = phaseSin[p1] ?? 0;
-        const c1 = phaseCos[p1] ?? 0;
-        const s2 = phaseSin[p2] ?? 0;
-        const c2 = phaseCos[p2] ?? 0;
-        const s3 = phaseSin[p3] ?? 0;
-        const c3 = phaseCos[p3] ?? 0;
-        const s4 = phaseSin[p4] ?? 0;
-        const c4 = phaseCos[p4] ?? 0;
-        const s5 = phaseSin[p5] ?? 0;
-        const c5 = phaseCos[p5] ?? 0;
-        const spreadH = (layer - 0.5) * h * 0.13;
-        const spreadWave = (layer - 0.5) * h * 0.035;
+        const offset = layer - 0.5;
+        const ps = (i: number) => phaseSin[i * STRAND_COUNT + strand] ?? 0;
+        const pc = (i: number) => phaseCos[i * STRAND_COUNT + strand] ?? 0;
+        const s0 = ps(0), c0 = pc(0);
+        const s1 = ps(1), c1 = pc(1);
+        const s2 = ps(2), c2 = pc(2);
+        const s3 = ps(3), c3 = pc(3);
+        const s4 = ps(4), c4 = pc(4);
 
         for (let j = 0; j < SAMPLE_COUNT; j++) {
-          const b0 = baseSin[j] ?? 0;
-          const d0 = baseCos[j] ?? 0;
-          const b1 = baseSin[off1 + j] ?? 0;
-          const d1 = baseCos[off1 + j] ?? 0;
-          const b2 = baseSin[off2 + j] ?? 0;
-          const d2 = baseCos[off2 + j] ?? 0;
-          const b3 = baseSin[off3 + j] ?? 0;
-          const d3 = baseCos[off3 + j] ?? 0;
-          const b4 = baseSin[off4 + j] ?? 0;
-          const d4 = baseCos[off4 + j] ?? 0;
-          const b5 = baseSin[off5 + j] ?? 0;
-          const d5 = baseCos[off5 + j] ?? 0;
-          const w1 = (b0 * c0 + d0 * s0) * h * 0.085;
-          const w2 = (b1 * c1 + d1 * s1) * h * 0.045;
-          const w3 = (d2 * c2 - b2 * s2) * h * 0.024;
-          const ripple =
-            ((b3 * c3 + d3 * s3) * 0.65 + (d4 * c4 - b4 * s4) * 0.35) * h * 0.01;
-          const ribbon = spreadH + (b5 * c5 + d5 * s5) * spreadWave;
+          const k1 = SAMPLE_COUNT + j;
+          const k2 = 2 * SAMPLE_COUNT + j;
+          const k3 = 3 * SAMPLE_COUNT + j;
+          const k4 = 4 * SAMPLE_COUNT + j;
+          const swell = ((baseSin[j] ?? 0) * c0 + (baseCos[j] ?? 0) * s0) * h * 0.08;
+          const roll = ((baseSin[k1] ?? 0) * c1 + (baseCos[k1] ?? 0) * s1) * h * 0.04;
+          const lift = ((baseCos[k2] ?? 0) * c2 - (baseSin[k2] ?? 0) * s2) * h * 0.018;
+          const ripple = ((baseSin[k3] ?? 0) * c3 + (baseCos[k3] ?? 0) * s3) * h * 0.005;
+          const drift = ((baseSin[k4] ?? 0) * c4 + (baseCos[k4] ?? 0) * s4) * h * 0.03 * offset;
+          const ribbon = offset * spread * (twist[j] ?? 1) * (envelope[j] ?? 1);
           ys[j] =
-            (baselines[j] ?? 0) +
-            (w1 + w2 + w3) * power +
-            ribbon +
-            ripple * power;
+            (baselines[j] ?? 0) + (swell + roll + lift + ripple) * amplitude + ribbon + drift;
         }
 
-        ctx.beginPath();
-        ctx.moveTo(xs[0] ?? 0, ys[0] ?? 0);
-        for (let j = 1; j < SAMPLE_COUNT; j++) ctx.lineTo(xs[j] ?? 0, ys[j] ?? 0);
+        const kind = kinds[strand] ?? "soft";
+        const near = depth[strand] ?? 0;
+        if (kind === "spine") spineYs.set(ys);
+        tracePath(ys);
 
-        const boost = powered ? 1.25 : 1;
-        const kind = isCenterCore ? "center" : isCoreStrand ? "core" : "soft";
-        const gradient = gradientFor(kind, boost);
-
-        if (isCoreStrand) {
-          ctx.strokeStyle = powered ? "rgba(52, 211, 153, 0.18)" : "rgba(16, 185, 129, 0.12)";
-          ctx.lineWidth = isCenterCore ? 34 : 26;
-          ctx.shadowColor = isCenterCore ? "#34d399" : "#10b981";
-          ctx.shadowBlur = isCenterCore ? 44 : 34;
+        if (kind !== "soft") {
+          // Wide, faint halo under the brighter fibres. Only these few strokes
+          // pay for shadow blur.
+          ctx.globalAlpha = introEase * (0.1 + 0.08 * level) * (0.5 + 0.5 * near);
+          ctx.strokeStyle = palette.halo;
+          ctx.lineWidth = kind === "spine" ? 30 : 20;
+          ctx.shadowColor = palette.haloShadow;
+          ctx.shadowBlur = kind === "spine" ? 40 : 26;
           ctx.stroke();
+          ctx.shadowBlur = 0;
         }
 
-        ctx.strokeStyle = isCenterCore && powered ? "#ecfdf5" : gradient;
-        ctx.lineWidth = isCenterCore ? 2.6 : isCoreStrand ? 1.9 : 0.95;
-        ctx.shadowColor = isCenterCore ? "#a7f3d0" : isCoreStrand ? "#34d399" : "#10b981";
-        ctx.shadowBlur = isCenterCore ? 24 : isCoreStrand ? 15 : 6;
+        ctx.globalAlpha = introEase * (0.18 + 0.82 * near) * (0.85 + 0.15 * level);
+        ctx.strokeStyle = gradientFor(kind);
+        ctx.lineWidth = kind === "spine" ? 2.2 : kind === "core" ? 0.9 + 1 * near : 0.45 + 0.75 * near;
+        if (kind === "spine") {
+          ctx.shadowColor = palette.glow;
+          ctx.shadowBlur = 14;
+        }
         ctx.stroke();
+        ctx.shadowBlur = 0;
       }
-      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+
+      if (!reduced) {
+        pulseClock += dt / (PULSE_IDLE_MS + (PULSE_RUNNING_MS - PULSE_IDLE_MS) * level);
+        pulseClock %= 1;
+        // Ease in and out so the light gathers, runs, and fades at the far edge.
+        const ease = (clock: number) => 0.5 - 0.5 * Math.cos(Math.PI * clock);
+        drawPulse(-0.12 + 1.3 * ease(pulseClock), introEase);
+        // While the demo runs, a second pulse trails half a period behind.
+        if (level > 0.05) {
+          drawPulse(-0.12 + 1.3 * ease((pulseClock + 0.5) % 1), level * introEase * 0.7);
+        }
+      }
+
       ctx.globalCompositeOperation = "source-over";
       if (reduced) cancelAnimationFrame(raf);
     };
 
+    // Reduced motion draws one still frame, so it repaints on demand.
+    const redrawStill = () => {
+      if (!reduced) return;
+      cancelAnimationFrame(raf);
+      last = 0;
+      raf = requestAnimationFrame(draw);
+    };
     const observer = new ResizeObserver(() => {
       resize();
-      if (reduced) {
-        cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(draw);
-      }
+      redrawStill();
     });
+    window.addEventListener(COLOR_MODE_CHANGED_EVENT, redrawStill);
     observer.observe(el);
     const io = new IntersectionObserver((entries) => {
       visible = entries[0]?.isIntersecting ?? true;
@@ -230,15 +369,11 @@ export function ThunderField({ running = false }: { running?: boolean }) {
       cancelAnimationFrame(raf);
       observer.disconnect();
       io.disconnect();
+      window.removeEventListener(COLOR_MODE_CHANGED_EVENT, redrawStill);
     };
   }, []);
 
   return (
-    <canvas
-      ref={canvas}
-      className="thunder-field"
-      data-testid="thunder-canvas"
-      aria-label="Flowing emerald and cyan electrical waves"
-    />
+    <canvas ref={canvas} className="thunder-field" data-testid="thunder-canvas" aria-hidden="true" />
   );
 }

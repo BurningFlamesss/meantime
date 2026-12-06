@@ -7,7 +7,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { INTEREST_CATEGORIES, type ExperienceState } from "@meantime/shared";
+import {
+  INTEREST_CATEGORIES,
+  type ExperienceActivity,
+  type ExperienceInsight,
+  type ExperienceState,
+  type RewardMilestoneView,
+} from "@meantime/shared";
 import { toast } from "sonner";
 import { ApiError, api, clearToken, getToken } from "../lib/api";
 import { PLATFORM_ID_BY_LABEL, PLATFORM_LABEL_BY_ID } from "./content";
@@ -15,7 +21,12 @@ import { PLATFORM_ID_BY_LABEL, PLATFORM_LABEL_BY_ID } from "./content";
 export interface ProfileView {
   email: string;
   name: string;
+  /** The saved display name, or null when the name is derived from the email. */
+  display_name: string | null;
   initials: string;
+  avatar: string | null;
+  email_verified: boolean;
+  member_since: number;
   /** Milli-dollars: 1/1000 of a dollar. Display helper divides by 1000. */
   balance_mills: number;
   referral_earned_mills: number;
@@ -39,7 +50,10 @@ export interface ProfileView {
     display_mode: "wait_time_only" | "persist_until_5s";
     platforms: string[];
   };
-  claims: Record<string, { step: number; status: string }>;
+  claims: Record<
+    string,
+    { step: number; status: string; shippingCountry: string | null; hasShippingAddress: boolean }
+  >;
   reads: string[];
   bookmarks: string[];
   upvotes: string[];
@@ -80,6 +94,22 @@ export interface InsightView {
   sourceType: string;
 }
 
+export function toInsightView(i: ExperienceInsight): InsightView {
+  return {
+    id: i.id,
+    title: i.title,
+    introduction: i.introduction,
+    body: i.body,
+    topic: i.topic,
+    seconds: i.seconds,
+    author: i.author,
+    source: i.source,
+    visual: i.visual,
+    likes: i.likes,
+    sourceType: i.sourceType,
+  };
+}
+
 export interface EventView {
   id: string;
   at: number;
@@ -107,20 +137,19 @@ export interface CampaignView {
   bid: number;
   budget: number;
   url: string;
+  /** Campaign logo shared by every variant; null shows the monogram. */
+  logo: string | null;
   duration_seconds: number;
   countries: string[];
 }
 
-export interface MilestoneView {
-  id: string;
-  name: string;
-  requiredVerifiedViews: number;
-  rewardType: "digital" | "physical";
-  rewardDescription: string;
-  status: "active" | "paused" | "retired";
+/** A milestone with the user's progress toward it, in verified ad earnings. */
+export type MilestoneView = RewardMilestoneView;
+
+export interface RewardsState {
   verifiedViews: number;
-  remaining: number;
-  claimStatus: string | null;
+  earnedMicro: number;
+  milestones: MilestoneView[];
 }
 
 export interface SubmissionView {
@@ -136,7 +165,8 @@ export interface AppState {
   submissions: SubmissionView[];
   campaigns: CampaignView[];
   events: EventView[];
-  rewards: { verifiedViews: number; milestones: MilestoneView[] };
+  activity: ExperienceActivity;
+  rewards: RewardsState;
   raw: ExperienceState;
 }
 
@@ -161,25 +191,32 @@ function labelFor(categoryId: string): string {
   return INTEREST_CATEGORIES.find((c) => c.id === categoryId)?.label ?? categoryId;
 }
 
-function initialsFor(email: string): string {
-  const local = email.split("@")[0] ?? "mt";
-  const parts = local.split(/[._-]/).filter(Boolean);
+function initialsFor(nameOrEmail: string): string {
+  const local = nameOrEmail.split("@")[0] ?? "mt";
+  const parts = local.split(/[\s._-]/).filter(Boolean);
   if (parts.length >= 2) return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
   return local.slice(0, 2).toUpperCase();
 }
 
 function mapState(
   raw: ExperienceState,
-  rewards: { verifiedViews: number; milestones: MilestoneView[] },
+  rewards: RewardsState,
 ): AppState {
   const p = raw.profile;
   return {
     raw,
     rewards,
+    // Older APIs omit it; the charts then show their empty state.
+    activity: raw.activity ?? { daily: [], hourly7: [], hourly30: [] },
     profile: {
       email: p.email,
       name: p.displayName ?? p.email.split("@")[0] ?? "MeanTime member",
+      display_name: p.displayName,
       initials: initialsFor(p.displayName ?? p.email),
+      // Older APIs omit these; treat the account as unverified with no photo.
+      avatar: p.avatar ?? null,
+      email_verified: p.emailVerified ?? false,
+      member_since: p.memberSince ?? 0,
       balance_mills: Math.round(p.availableMicro / 1000),
       referral_earned_mills: Math.round(p.referralEarnedMicro / 1000),
       views: p.views,
@@ -225,19 +262,7 @@ function mapState(
       })),
       events: [],
     },
-    insights: raw.insights.map((i) => ({
-      id: i.id,
-      title: i.title,
-      introduction: i.introduction,
-      body: i.body,
-      topic: i.topic,
-      seconds: i.seconds,
-      author: i.author,
-      source: i.source,
-      visual: i.visual,
-      likes: i.likes,
-      sourceType: i.sourceType,
-    })),
+    insights: raw.insights.map(toInsightView),
     submissions: raw.submissions.map((s) => ({
       id: s.id,
       title: s.title,
@@ -254,6 +279,7 @@ function mapState(
       bid: c.bidMicro / 1_000_000,
       budget: c.budgetMicro / 1_000_000,
       url: c.url,
+      logo: c.logo,
       duration_seconds: c.durationSeconds,
       countries: c.countries,
     })),
@@ -264,7 +290,8 @@ function mapState(
       status: e.status,
       watched_seconds: e.watchedSeconds,
       required_seconds: e.requiredSeconds,
-      amount_mills: Math.round(e.amountMicro / 1000),
+      // Fractional on purpose: a $2.50 CPM view pays the user 1.375 mills.
+      amount_mills: e.amountMicro / 1000,
       kind: e.kind,
       platform: e.platform,
       variant: e.variant,
@@ -293,7 +320,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       const [raw, rewards] = await Promise.all([
         api<ExperienceState>("/me/state"),
-        api<{ verifiedViews: number; milestones: MilestoneView[] }>("/me/rewards"),
+        api<RewardsState>("/me/rewards"),
       ]);
       setState(mapState(raw, rewards));
       setError(false);
@@ -384,8 +411,17 @@ export function useStore() {
 }
 
 /** Milli-dollars → the reference UI's dollar string. */
+/**
+ * Truncates, never rounds: a $4.999 balance must not read "$5.00" beside a
+ * locked $5.00 payout. Mill-precise views (ledger, payouts) pass digits = 3.
+ */
 export function money(mills: number, digits = 2): string {
-  return `$${(mills / 1000).toFixed(digits)}`;
+  // Integer micro-dollars, so sub-mill CPM earnings ($0.0013) still show.
+  const places = Math.min(6, Math.max(0, digits));
+  const micro = Math.round(mills * 1000);
+  const step = 10 ** (6 - places);
+  const kept = Math.trunc(micro / step) * step;
+  return `$${(kept / 1_000_000).toFixed(places)}`;
 }
 
 export { PLATFORM_ID_BY_LABEL };
